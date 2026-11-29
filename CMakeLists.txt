@@ -14,8 +14,11 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
     endif()
 endif()
 
-# vcpkg toolchain detection
-if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
+# vcpkg toolchain detection (top-level subproject builds only; prebuilt libbro
+# carries its dependencies via BRO_VCPKG_INSTALLED_DIR on non-Windows).
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR
+   AND NOT DEFINED CMAKE_TOOLCHAIN_FILE
+   AND NOT (NOT CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows" AND DEFINED bro_DIR AND NOT HELM_STATIC_ENGINE))
     if(DEFINED ENV{VCPKG_ROOT})
         set(_helm_vcpkg "$ENV{VCPKG_ROOT}")
     else()
@@ -68,6 +71,9 @@ if(NOT WIN32 AND bro_DIR AND NOT HELM_STATIC_ENGINE)
     set(BRO_DIR "${BRO_SOURCE_DIR}")
     set(HELM_ENGINE bro::libbro)
     set(HELM_PREBUILT_BRO ON)
+    if(BRO_VCPKG_INSTALLED_DIR AND EXISTS "${BRO_VCPKG_INSTALLED_DIR}")
+        list(APPEND CMAKE_PREFIX_PATH "${BRO_VCPKG_INSTALLED_DIR}")
+    endif()
 else()
     bro_dependency(bro GITHUB wlejon/bro TARGET bro_engine)
     set(BRO_DIR "${bro_SOURCE_DIR}")
