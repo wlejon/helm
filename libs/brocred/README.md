@@ -10,7 +10,7 @@ bronze.
 
 brocred sits in the desktop-environment layer of the
 [bro ecosystem](https://github.com/wlejon/bro/blob/main/docs/ecosystem.md). It is consumed by
-the [bro runtime](https://github.com/wlejon/bro) under the `BRO_WITH_CRED` build gate. The
+the [helm desktop runtime](https://github.com/wlejon/helm). The
 engine mounts its JavaScript binding (`brocred_api` in `src/api/`) onto `bro.cred`, providing
 desktop applications with secure credential access and authentication primitives through
 bronze.

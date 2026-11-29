@@ -13,8 +13,8 @@ broapps sits in the desktop-environment layer of the
 [bro ecosystem](https://github.com/wlejon/bro/blob/main/docs/ecosystem.md). It builds directly
 on its sibling **[brovfs](https://github.com/wlejon/brovfs)** for file type querying
 (`brovfs::MimeDatabase`) and directory change monitoring (`brovfs::DirectoryWatcher`).
-The [bro runtime](https://github.com/wlejon/bro) mounts its JavaScript binding
-(`broapps_api` in `src/api/`) onto `bro.apps` under the `BRO_WITH_APPS` build gate, exposing
+The [helm desktop runtime](https://github.com/wlejon/helm) mounts its JavaScript binding
+(`broapps_api` in `src/api/`) onto `bro.apps`, exposing
 application search, process launching, and default app configuration to apps running on
 bronze.
 

@@ -13,8 +13,8 @@ brovfs sits in the desktop-environment layer of the
 directly by sibling desktop libraries such as [broapps](https://github.com/wlejon/broapps)
 (which relies on its MIME database and directory watcher) and
 [brothumb](https://github.com/wlejon/brothumb) (for file sniffing and cache locations).
-The [bro runtime](https://github.com/wlejon/bro) mounts its JavaScript binding
-(`brovfs_api` in `src/api/`) under the `BRO_WITH_VFS` build gate, exposing `bro.vfs` to
+The [helm desktop runtime](https://github.com/wlejon/helm) mounts its JavaScript binding
+(`brovfs_api` in `src/api/`) onto `bro.vfs`, exposing it to
 apps running on the bronze JavaScript engine.
 
 ## Safety Guarantees

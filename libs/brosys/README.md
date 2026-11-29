@@ -10,7 +10,7 @@ and macOS.
 
 brosys sits in the desktop-environment layer of the
 [bro ecosystem](https://github.com/wlejon/bro/blob/main/docs/ecosystem.md). It is consumed by
-the [bro runtime](https://github.com/wlejon/bro) under the `BRO_WITH_SYS` feature gate. The
+the [helm desktop runtime](https://github.com/wlejon/helm). The
 engine mounts its JavaScript binding (`brosys_api` in `src/api/`) onto `bro.sys`, providing
 desktop applications with unified reactive access to underlying hardware and OS services.
 

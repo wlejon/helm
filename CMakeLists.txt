@@ -47,17 +47,6 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # library it builds itself, so helm declares only bro.
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/bro_deps.cmake)
 
-# Feature profile: desktop
-set(BRO_PROFILE "desktop" CACHE STRING "bro feature profile")
-set(BRO_WITH_COMPOSITOR ON CACHE BOOL "Window compositor")
-set(BRO_WITH_DISPLAYS ON CACHE BOOL "Display configuration")
-set(BRO_WITH_SEARCH ON CACHE BOOL "Fuzzy search")
-set(BRO_WITH_THEMES ON CACHE BOOL "Themes")
-set(BRO_WITH_SEAT ON CACHE BOOL "Session seat")
-# bro.remote: `helm --remote` hosts the screen for remote viewers (bro builds
-# broremote like its other dependencies).
-set(BRO_WITH_REMOTE ON CACHE BOOL "Remote session hosting (broremote)")
-
 # How helm links the engine (bro BUILDING.md, "The engine library"):
 #
 #   * Linux and macOS: libbro, the engine as one shared library, so helm and
@@ -73,19 +62,8 @@ set(BRO_WITH_REMOTE ON CACHE BOOL "Remote session hosting (broremote)")
 #     subproject build): one self-contained helm, and the baseline to compare
 #     the shared engine against.
 option(HELM_STATIC_ENGINE "Link the engine's static libraries instead of libbro" OFF)
-set(_helm_engine_features COMPOSITOR DISPLAYS SEARCH THEMES)
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    list(APPEND _helm_engine_features SEAT REMOTE)
-elseif(WIN32)
-    list(APPEND _helm_engine_features REMOTE)
-endif()
 if(NOT WIN32 AND bro_DIR AND NOT HELM_STATIC_ENGINE)
     find_package(bro CONFIG REQUIRED)
-    foreach(_f IN LISTS _helm_engine_features)
-        if(NOT BRO_WITH_${_f})
-            message(FATAL_ERROR "helm: the bro build at ${BRO_BINARY_DIR} has BRO_WITH_${_f} off; helm needs it")
-        endif()
-    endforeach()
     message(STATUS "helm: linking libbro of the bro build at ${BRO_BINARY_DIR}")
     set(BRO_DIR "${BRO_SOURCE_DIR}")
     set(HELM_ENGINE bro::libbro)

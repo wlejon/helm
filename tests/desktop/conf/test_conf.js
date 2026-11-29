@@ -1,5 +1,5 @@
 // Test bro.conf API — schemas, typed getters, Promise-based setters, defaults, and watchers.
-// Backed by native broconf (BRO_WITH_CONF).
+// Backed by native broconf (hosted by helm).
 
 assert(typeof bro === 'object', 'bro root object exists');
 assert(typeof bro.conf === 'object', 'bro.conf namespace exists');
