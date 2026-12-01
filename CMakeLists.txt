@@ -119,6 +119,15 @@ if(NOT HELM_PREBUILT_BRO)
     # their absolute directory is in the build tree's rpath.
     bro_bronze_stage_runtime(helm)
     bro_bronze_stage_runtime(helm-headless)
+elseif(TARGET bro::bromux)
+    # A terminal's persistent sessions start bromux from beside the
+    # executable; a subproject bro builds it here, a prebuilt one in its own
+    # tree, so it is copied over.
+    foreach(_helm_exe helm helm-headless)
+        add_custom_command(TARGET ${_helm_exe} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:bro::bromux>" "$<TARGET_FILE_DIR:${_helm_exe}>"
+            VERBATIM)
+    endforeach()
 endif()
 
 if(MSVC)
