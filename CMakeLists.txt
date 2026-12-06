@@ -154,7 +154,7 @@ add_dependencies(helm-headless helm_stage_ui)
 
 # ---- Installation -------------------------------------------------------------
 include(GNUInstallDirs)
-install(TARGETS helm RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(TARGETS helm helm-headless RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 # system/ beside the executable is where bro trusts a shell app to live.
 install(DIRECTORY ui/ DESTINATION ${CMAKE_INSTALL_BINDIR}/system/helm)
 if(NOT HELM_PREBUILT_BRO)

@@ -1,6 +1,7 @@
 #include "desktop/desktop_host.h"
 #include "paths.h"
 
+#include "bronze_host/app_aot.h"
 #include "bronze_host/host_storage.h"
 #include "engine/capabilities.h"
 #include "engine/engine.h"
@@ -158,6 +159,27 @@ int main(int argc, char* argv[]) {
 
     config.title = "Helm Desktop";
     config.showSplash = false;
+    {
+        const char* noAot = std::getenv("HELM_NO_AOT");
+        if (config.aotDir.empty() && config.aotBuildDir.empty() &&
+            !(noAot && std::strcmp(noAot, "1") == 0)) {
+            config.aotDir = cfgDir + "/ui.aot";
+#if defined(_WIN32)
+            const std::filesystem::path headlessBin =
+                std::filesystem::path(bro::util::executableDir()) / "helm-headless.exe";
+#else
+            const std::filesystem::path headlessBin =
+                std::filesystem::path(bro::util::executableDir()) / "helm-headless";
+#endif
+            std::error_code aotEc;
+            if (std::filesystem::is_regular_file(headlessBin, aotEc)) {
+                bro::bronze_host::setAotRebuildCommand({
+                    headlessBin.string(), "--no-gpu", "--shell-grants",
+                    config.appDir, "--aot-build", config.aotDir
+                });
+            }
+        }
+    }
     // helm is the desktop shell, and this executable its host: its UI gets
     // the shell's role and namespaces, which only a host grants, and every
     // capability a user could allow, since it is what manages the others

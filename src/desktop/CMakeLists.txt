@@ -49,15 +49,38 @@ if(_helm_brass_backend AND TARGET bronze)
     set(HELM_JS_MODULE_GLOBALS "${CMAKE_CURRENT_SOURCE_DIR}/js/module.globals")
     set(HELM_COMPILED_JS_OBJECTS "")
 
+    set(HELM_JS_HARVEST_DIR "" CACHE PATH "Optional directory to harvest .tfb profiles from helm_bronze_js")
+    set(HELM_JS_PROFILE_DIR "" CACHE PATH "Optional directory of <module>.tfb harvest profiles for helm_bronze_js")
+    set(_helm_effective_profile_dir "${HELM_JS_PROFILE_DIR}")
+    if(NOT HELM_JS_HARVEST_DIR AND NOT _helm_effective_profile_dir AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/js/profiles")
+        file(GLOB _helm_checked_in_tfbs "${CMAKE_CURRENT_SOURCE_DIR}/js/profiles/*.tfb")
+        if(_helm_checked_in_tfbs)
+            set(_helm_effective_profile_dir "${CMAKE_CURRENT_SOURCE_DIR}/js/profiles")
+            message(STATUS "helm: using checked-in PGO profiles for helm_bronze_js from ${_helm_effective_profile_dir}")
+        endif()
+    endif()
+    if(HELM_JS_HARVEST_DIR)
+        file(MAKE_DIRECTORY "${HELM_JS_HARVEST_DIR}")
+    endif()
+
     function(helm_compile_desktop_js JS_FILE ENTRY_SYMBOL)
         set(INPUT  "${CMAKE_CURRENT_SOURCE_DIR}/js/${JS_FILE}.js")
         set(OUTPUT "${HELM_JS_GEN_DIR}/${JS_FILE}.o")
+        set(EXTRA_ARGS "")
+        set(EXTRA_DEPS "")
+        if(HELM_JS_HARVEST_DIR)
+            list(APPEND EXTRA_ARGS --harvest-out "${HELM_JS_HARVEST_DIR}/${JS_FILE}.tfb")
+        elseif(_helm_effective_profile_dir AND EXISTS "${_helm_effective_profile_dir}/${JS_FILE}.tfb")
+            list(APPEND EXTRA_ARGS --feedback-in "${_helm_effective_profile_dir}/${JS_FILE}.tfb")
+            list(APPEND EXTRA_DEPS "${_helm_effective_profile_dir}/${JS_FILE}.tfb")
+        endif()
         add_custom_command(
             OUTPUT  "${OUTPUT}"
             COMMAND $<TARGET_FILE:bronze> build "${INPUT}" --emit-obj
                     --host-globals "${HELM_JS_MODULE_GLOBALS}"
+                    ${EXTRA_ARGS}
                     --entry-symbol=${ENTRY_SYMBOL} -o "${OUTPUT}"
-            DEPENDS bronze "${INPUT}" "${HELM_JS_MODULE_GLOBALS}"
+            DEPENDS bronze "${INPUT}" "${HELM_JS_MODULE_GLOBALS}" ${EXTRA_DEPS}
             COMMENT "bronze compile src/desktop/js/${JS_FILE}.js -> ${JS_FILE}.o (${ENTRY_SYMBOL})"
             VERBATIM
         )
