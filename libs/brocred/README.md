@@ -1,19 +1,15 @@
 # brocred
 
-[![CI](https://github.com/wlejon/brocred/actions/workflows/ci.yml/badge.svg)](https://github.com/wlejon/brocred/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Cross-platform credential management, secure secret storage, lock-screen password verification,
-and biometric capability detection. A standalone C++20 library providing native operating
-system integrations for Linux, Windows, and macOS with zero required dependencies on bro or
-bronze.
+and biometric capability detection. A C++20 library embedded in `helm/libs/brocred` providing
+native operating system integrations for Linux, Windows, and macOS.
 
-brocred sits in the desktop-environment layer of the
-[bro ecosystem](https://github.com/wlejon/bro/blob/main/docs/ecosystem.md). It is consumed by
-the [helm desktop runtime](https://github.com/wlejon/helm). The
-engine mounts its JavaScript binding (`brocred_api` in `src/api/`) onto `bro.cred`, providing
-desktop applications with secure credential access and authentication primitives through
-bronze.
+brocred lives in `helm/libs/brocred`, builds into `helm_desktop` (`src/desktop/CMakeLists.txt`),
+and mounts its JavaScript binding (`brocred_api` in `src/api/`) onto `bro.cred`, providing the
+[helm desktop runtime](../../README.md) and desktop applications with secure credential access
+and authentication primitives through Bronze.
 
 ## Architecture & API Overview
 
@@ -76,72 +72,27 @@ services:
   and `dh-ietf1024-sha256-aes128-cbc-pkcs7` sessions backed by OpenSSL libcrypto), allowing
   browsers and `secret-tool` to store credentials in any `CredentialStore`.
 
-## Building & Dependencies
+## Building & Testing
 
-brocred requires CMake 3.24+ and a C++20 compiler.
+`brocred` lives in `helm/libs/brocred` and builds automatically into `helm_desktop` (`src/desktop/CMakeLists.txt`) with `BROCRED_ENABLE_API=ON`, mounting `bro.cred` into `helm` and `helm-headless`.
 
-### Dependencies
+### Platform Dependencies
 
-- **Linux:**
-  - Requires **[brodbus](https://github.com/wlejon/brodbus)** on Linux when building with D-Bus support (`BROCRED_WITH_SDBUS`).
-  - Requires `libsystemd-dev` (sd-bus >= 246) and `libssl-dev` (OpenSSL libcrypto for DH secret service sessions).
-  - Requires `libpam0g-dev` for PAM password verification (`BROCRED_WITH_PAM`).
+- **Linux:** `brodbus` (resolved by `helm`'s `src/desktop/CMakeLists.txt`), `libsystemd-dev` (sd-bus >= 246), `libssl-dev` (OpenSSL libcrypto), and `libpam0g-dev` (`BROCRED_WITH_PAM`).
 - **Windows:** MSVC 2022+; links `advapi32`, `credui`, `user32`.
 - **macOS:** Apple Clang (macOS 13+); links `Security`, `OpenDirectory`, `LocalAuthentication`, `Foundation`.
 
-### Dependency Resolution (brodbus)
+### Build & Test (via `helm`)
 
-On Linux with sd-bus, `brocred` needs the `brodbus` library. There are no submodules:
-brodbus (and bronze, for the JavaScript binding) is a `bro_dependency()` pin in
-`CMakeLists.txt`, resolved through `cmake/bro_deps.cmake` in this order:
-1. **Existing target:** Uses `brodbus` if already defined by a parent build.
-2. **Working tree:** `../brodbus` beside the top-level project (or `-DFETCHCONTENT_SOURCE_DIR_BRODBUS=<path>`).
-3. **Pinned commit:** fetched from GitHub at configure, so a plain `git clone` builds.
-
-### Standalone Build
+Build and run `brocred`'s tests from the `helm` repository root via `helm`'s `tests/desktop/` CTest suite:
 
 ```bash
-# Linux (GCC / Clang + Ninja)
-sudo apt install libsystemd-dev libpam0g-dev libssl-dev pkg-config ninja-build
-cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build-release
-ctest --test-dir build-release --output-on-failure
-
-# Windows (Visual Studio 2022)
-cmake -B build
-cmake --build build --config Release
-ctest --test-dir build -C Release --output-on-failure
-
-# macOS (Apple Clang + Ninja)
-cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build-release
-ctest --test-dir build-release --output-on-failure
+cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -Dbro_DIR=../bro/build-release
+cmake --build build-release --parallel 4
+ctest --test-dir build-release -R desktop-cred --output-on-failure
 ```
 
-### Consuming brocred
-
-Downstream consumers link against `brocred::brocred`:
-
-```cmake
-add_subdirectory(path/to/brocred)
-target_link_libraries(your_target PRIVATE brocred::brocred)
-```
-
-The standalone Bronze JavaScript binding (`BROCRED_ENABLE_API`, on when brocred is the
-top-level project) builds `brocred_api` for the [bronze](https://github.com/wlejon/bronze)
-runtime. bronze (with brass) resolves like brodbus: `../bronze` beside the top-level project,
-else the head of its main branch. Set `-DBROCRED_ENABLE_API=OFF` to disable the JavaScript binding.
-
-## Tests & Test Oracles
-
-All tests use standard ctest without external testing frameworks (`tests/check.h`). When an
-optional OS service or prerequisite tool is absent, tests exit with status `77` (ctest skip)
-and log the reason.
-
-Tests storing credentials in real OS stores (Credential Manager, Keychain, Secret Service)
-isolate items with unique prefixes and guarantee cleanup before and after each run via RAII.
-When no Secret Service daemon is active, Linux tests run the file keystore against isolated
-temporary paths.
+When an optional OS service or prerequisite tool is absent, tests exit with status `77` (CTest skip). Tests storing credentials in real OS stores isolate items with unique prefixes and clean up via RAII.
 
 ### Opt-In Tests
 

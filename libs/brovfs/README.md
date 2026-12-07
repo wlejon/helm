@@ -1,21 +1,16 @@
 # brovfs
 
-[![CI](https://github.com/wlejon/brovfs/actions/workflows/ci.yml/badge.svg)](https://github.com/wlejon/brovfs/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 File-operations substrate for a desktop file manager: directory scanning, copy/move/remove,
-trash lifecycle, volume monitoring, file watching, and MIME sniffing. A standalone C++20
-library with no dependencies beyond the operating system (no bro, no bronze, no Qt or GLib),
-shipping native backends for Windows, Linux, and macOS.
+trash lifecycle, volume monitoring, file watching, and MIME sniffing. A C++20 library
+embedded in `helm/libs/brovfs` shipping native backends for Windows, Linux, and macOS.
 
-brovfs sits in the desktop-environment layer of the
-[bro ecosystem](https://github.com/wlejon/bro/blob/main/docs/ecosystem.md). It is consumed
-directly by sibling desktop libraries such as [broapps](https://github.com/wlejon/broapps)
-(which relies on its MIME database and directory watcher) and
-[brothumb](https://github.com/wlejon/brothumb) (for file sniffing and cache locations).
-The [helm desktop runtime](https://github.com/wlejon/helm) mounts its JavaScript binding
-(`brovfs_api` in `src/api/`) onto `bro.vfs`, exposing it to
-apps running on the bronze JavaScript engine.
+brovfs lives in `helm/libs/brovfs`, builds into `helm_desktop` (`src/desktop/CMakeLists.txt`),
+and is used by sibling desktop libraries `broapps` (`helm/libs/broapps`, for its MIME database
+and directory watcher) and `brothumb` (`helm/libs/brothumb`, for file sniffing and cache
+locations). The [helm desktop runtime](../../README.md) mounts its JavaScript binding
+(`brovfs_api` in `src/api/`) onto `bro.vfs`, exposing it to apps running on Bronze.
 
 ## Safety Guarantees
 
@@ -101,52 +96,17 @@ include/brovfs/
   verify file identity, timestamps, and destination availability before mutating the
   filesystem.
 
-## Building
+## Building & Testing
 
-brovfs requires CMake 3.24+ and a C++20 compiler. It has no mandatory external dependencies.
+`brovfs` lives in `helm/libs/brovfs` and builds automatically into `helm_desktop` (`src/desktop/CMakeLists.txt`) with `BROVFS_ENABLE_API=ON`, mounting `bro.vfs` into `helm` and `helm-headless`.
 
-### Standalone Build
+Build and run `brovfs`'s tests from the `helm` repository root via `helm`'s `tests/desktop/` CTest suite:
 
 ```bash
-# Windows (Visual Studio 2022 or Ninja)
-cmake -B build -DBROVFS_BUILD_TESTS=ON
-cmake --build build --config Release
-ctest --test-dir build -C Release --output-on-failure
-
-# Linux (GCC / Clang + Ninja)
-cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DBROVFS_BUILD_TESTS=ON
-cmake --build build-release
-ctest --test-dir build-release --output-on-failure
-
-# macOS (Apple Clang + Ninja)
-cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DBROVFS_BUILD_TESTS=ON
-cmake --build build-release
-ctest --test-dir build-release --output-on-failure
+cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -Dbro_DIR=../bro/build-release
+cmake --build build-release --parallel 4
+ctest --test-dir build-release -R desktop-vfs --output-on-failure
 ```
-
-### Consuming brovfs as a Dependency
-
-Downstream consumers (such as [broapps](https://github.com/wlejon/broapps) and
-[brothumb](https://github.com/wlejon/brothumb)) resolve brovfs via CMake `add_subdirectory()`
-and link against `brovfs::brovfs`:
-
-```cmake
-add_subdirectory(path/to/brovfs)
-target_link_libraries(your_target PRIVATE brovfs::brovfs)
-```
-
-Ecosystem consumers pin brovfs with `bro_dependency(brovfs ...)` (`cmake/bro_deps.cmake`):
-a target the outer project already added wins, else a `../brovfs` working tree beside the
-top-level project, else the head of its main branch, fetched at configure. Point at another tree with
-`-DFETCHCONTENT_SOURCE_DIR_BROVFS=<path>`.
-
-### Optional Bronze JavaScript API
-
-The standalone JavaScript binding (`BROVFS_ENABLE_API`, on when brovfs is the top-level
-project) compiles `brovfs_api` for the [bronze](https://github.com/wlejon/bronze) engine.
-bronze (with brass) resolves the same way: `../bronze` beside the top-level project, else the
-head of its main branch, fetched at configure, so a plain clone builds. Set `-DBROVFS_ENABLE_API=OFF`
-for pure C++ builds without JavaScript support.
 
 ## Tests
 

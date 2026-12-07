@@ -1,14 +1,12 @@
 # broportal
 
-[![CI](https://github.com/wlejon/broportal/actions/workflows/ci.yml/badge.svg)](https://github.com/wlejon/broportal/actions/workflows/ci.yml)
-
 An [xdg-desktop-portal](https://flatpak.github.io/xdg-desktop-portal/) backend
-in C++20: the `org.freedesktop.impl.portal.*` objects a desktop shell or
-Wayland compositor serves so that the portal frontend can route file pickers,
-screenshots, screen casts, remote input, settings, inhibitors and global
-shortcuts to it. A standalone library with its own CMake and ctest: on Linux
-it links `brodbus` and `sd-bus` (`libsystemd`); on Windows and macOS it provides
-clean non-Linux stubs.
+in C++20 embedded in `helm/libs/broportal`: the `org.freedesktop.impl.portal.*`
+objects a desktop shell or Wayland compositor serves so that the portal frontend
+can route file pickers, screenshots, screen casts, remote input, settings,
+inhibitors and global shortcuts to it. On Linux it links `brodbus` and `sd-bus`
+(`libsystemd`); on Windows and macOS it provides clean non-Linux stubs. It builds
+into `helm_desktop` (`src/desktop/CMakeLists.txt`) and exposes `bro.portal`.
 
 broportal is the D-Bus half. The pixels, dialogs and key grabs belong to the
 host: each portal that needs one asks the host through a callback, and
@@ -52,58 +50,25 @@ specification**: the stock frontend implements OpenURI itself and never calls
 a backend for it. broportal serves it for hosts that route URI opening
 through their own bus clients.
 
-## Building & Dependencies
+## Building & Testing
+
+`broportal` lives in `helm/libs/broportal` and builds automatically into `helm_desktop` (`src/desktop/CMakeLists.txt`) with `BROPORTAL_ENABLE_API=ON`, mounting `bro.portal` into `helm` and `helm-headless`.
 
 ### Prerequisites
 
 - **CMake 3.24+** and a **C++20** compiler (MSVC 2022+, GCC 12+, Clang 15+, Apple Clang).
-- **Linux**: `libsystemd` (sd-bus >= 246) and `pkg-config` (`libsystemd-dev` on Debian/Ubuntu, `systemd-libs` on Arch).
-  The Linux tests also use `dbus-daemon`, `dbus-send`, `gdbus` (`libglib2.0-bin`), and `xdg-desktop-portal` when present.
+- **Linux**: `libsystemd-dev` (sd-bus >= 246), `pkg-config`, and `brodbus` (resolved by `helm`).
+  Linux tests also use `dbus-daemon`, `dbus-send`, `gdbus` (`libglib2.0-bin`), and `xdg-desktop-portal` when present.
 - **Windows / macOS**: No external packages required.
 
-### Resolving brodbus on Linux
+### Build & Test (via `helm`)
 
-On Linux, `broportal` links `brodbus` for unified D-Bus connectivity, message
-serialization, and private bus test fixtures. There are no submodules: brodbus
-(and bronze, for the JavaScript API) is a `bro_dependency()` pin in
-`CMakeLists.txt`, resolved through `cmake/bro_deps.cmake` in this order:
-
-1. **Existing target**: If `brodbus` is already added by a parent project.
-2. **Working tree**: `../brodbus` beside the top-level project, or `-DFETCHCONTENT_SOURCE_DIR_BRODBUS=<path>`.
-3. **Pinned commit**: fetched from GitHub at configure, so a plain `git clone` builds.
-
-### Standalone build
+Build and run `broportal`'s tests from the `helm` repository root via `helm`'s `tests/desktop/` CTest suite:
 
 ```bash
-# Linux / macOS
-cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build-release
-ctest --test-dir build-release --output-on-failure
-
-# Windows (MSVC)
-cmake -B build
-cmake --build build --config Release
-ctest --test-dir build -C Release --output-on-failure
-```
-
-CMake options:
-- `BROPORTAL_BUILD_TESTS`: Build tests (default `ON` when top-level, `OFF` when included via `add_subdirectory`).
-- `BROPORTAL_COVERAGE`: Instrument the build for gcov coverage (GCC/Clang).
-- `BROPORTAL_ENABLE_API`: Build the standalone Bronze JavaScript API (default `ON` when top-level; bronze, with brass, from `../bronze` or the head of its main branch).
-
-### Consuming broportal
-
-Downstream projects consume the `broportal::broportal` CMake target. Ecosystem
-consumers declare it with `bro_dependency()` (`cmake/bro_deps.cmake`): a target the
-outer project already added wins, else a `../broportal` working tree beside the
-top-level project, else the head of its main branch, fetched at configure
-(`-DFETCHCONTENT_SOURCE_DIR_BROPORTAL=<path>` points at another tree):
-
-```cmake
-include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/bro_deps.cmake)
-bro_dependency(broportal)
-
-target_link_libraries(your_target PRIVATE broportal::broportal)
+cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -Dbro_DIR=../bro/build-release
+cmake --build build-release --parallel 4
+ctest --test-dir build-release -R "portal" --output-on-failure
 ```
 
 ## API overview

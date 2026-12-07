@@ -1,6 +1,6 @@
 # bropulse
 
-**bropulse** is a modern C++20 audio policy and stream router for Linux desktop audio. It provides a direct PipeWire 0.3 native client with a PulseAudio introspection fallback, maintaining a thread-safe graph of nodes, ports, and links while applying desktop audio policies like application routing rules, volume limits, persistent route memory, and communication ducking.
+**bropulse** is a C++20 audio policy and stream router for Linux desktop audio, embedded in `helm/libs/bropulse`. It provides a direct PipeWire 0.3 native client with a PulseAudio introspection fallback, maintaining a thread-safe graph of nodes, ports, and links while applying desktop audio policies like application routing rules, volume limits, persistent route memory, and communication ducking. It builds into `helm_desktop` (`src/desktop/CMakeLists.txt`) and mounts `bro.pulse` into `helm` and `helm-headless`.
 
 ## Architecture
 
@@ -64,34 +64,16 @@
 - `libpipewire-0.3` (>= 0.3.0)
 - `libpulse` (>= 15.0)
 
-## Building
+## Building & Testing
+
+`bropulse` lives in `helm/libs/bropulse` and builds automatically into `helm_desktop` (`src/desktop/CMakeLists.txt`) with `BROPULSE_ENABLE_API=ON`, mounting `bro.pulse` into `helm` and `helm-headless`.
+
+Build and run tests from the `helm` repository root via `helm`'s `tests/desktop/` CTest suite:
 
 ```bash
-mkdir build && cd build
-cmake -G Ninja ..
-ninja
-```
-
-A plain `git clone` is enough: bronze (for the JavaScript binding) is a `bro_dependency()` pin in
-`CMakeLists.txt` (`cmake/bro_deps.cmake`), taken from `../bronze` when that working tree exists
-and otherwise fetched at configure.
-
-## Running Tests
-
-Tests use the custom zero-dependency `tests/check.h` harness without assertions, exercising live node discovery, stream graph topology, volume math, and policy rules:
-
-```bash
-ctest --output-on-failure
-```
-
-Or run individual test binaries:
-```bash
-./tests/test_stream_graph
-./tests/test_volume
-./tests/test_policy
-./tests/test_pipewire
-./tests/test_pulse
-./tests/test_router
+cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -Dbro_DIR=../bro/build-release
+cmake --build build-release --parallel 4
+ctest --test-dir build-release --output-on-failure
 ```
 
 ## Example Usage

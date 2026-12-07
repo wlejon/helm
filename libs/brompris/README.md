@@ -1,10 +1,8 @@
 # brompris
 
-[![CI](https://github.com/wlejon/brompris/actions/workflows/ci.yml/badge.svg)](https://github.com/wlejon/brompris/actions/workflows/ci.yml)
+A C++20 cross-platform media player interfacing library embedded in `helm/libs/brompris` for the [helm](../../README.md) desktop runtime.
 
-A modern, reusable C++20 cross-platform media player interfacing library for the [bro](https://github.com/wlejon/bro) ecosystem.
-
-`brompris` discovers running media players, monitors their playback status and metadata, tracks smooth playback position in real time, and exposes standardized transport controls:
+`brompris` discovers running media players, monitors their playback status and metadata, tracks smooth playback position in real time, and exposes standardized transport controls (`bro.mpris` via `brompris_api`):
 - **Linux**: Full MPRIS2 (`org.mpris.MediaPlayer2.*`) client and service publisher backed by [brodbus](https://github.com/wlejon/brodbus).
 - **Windows**: System Media Transport Controls (`GlobalSystemMediaTransportControlsSessionManager`) client and publisher in `src/win/smtc.cpp`.
 - **macOS**: Now Playing (`MPNowPlayingInfoCenter` / `MPRemoteCommandCenter`) publisher and Music/Spotify controller in `src/mac/now_playing.mm`.
@@ -81,33 +79,23 @@ src/
 
 ---
 
-## Building
+## Building & Testing
+
+`brompris` lives in `helm/libs/brompris` and builds automatically into `helm_desktop` (`src/desktop/CMakeLists.txt`) with `BROMPRIS_ENABLE_API=ON`, mounting `bro.mpris` into `helm` and `helm-headless`.
 
 ### Prerequisites
 
 - **CMake 3.24+** and a **C++20** compiler (GCC 12+, Clang 15+, MSVC 2022+).
-- **Linux**: `libsystemd` (sd-bus >= 246) and `dbus-daemon` (for running tests).
-- **Dependencies**: `brodbus` (Linux) and [bronze](https://github.com/wlejon/bronze) for the
-  JavaScript binding. A plain `git clone` is enough: each is a `bro_dependency()` pin in
-  `CMakeLists.txt` (`cmake/bro_deps.cmake`), taken from a working tree at `../<name>` when there
-  is one and otherwise fetched at configure (override with `-DFETCHCONTENT_SOURCE_DIR_<NAME>=<path>`).
+- **Linux**: `libsystemd-dev` (sd-bus >= 246), `brodbus` (resolved by `helm`), and `dbus-daemon` (for private bus tests).
 
-### Standalone Build
+### Build & Test (via `helm`)
+
+Build and run tests from the `helm` repository root via `helm`'s `tests/desktop/` CTest suite:
 
 ```bash
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-ninja -C build
-ctest --test-dir build --output-on-failure
-```
-
----
-
-## Testing
-
-Tests run with 100% pass rate without external synthetic mocks. On Linux, the test suite leverages `brodbus::PrivateBus` to spin up isolated, dedicated D-Bus test daemons:
-
-```bash
-ctest --test-dir build --output-on-failure
+cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -Dbro_DIR=../bro/build-release
+cmake --build build-release --parallel 4
+ctest --test-dir build-release --output-on-failure
 ```
 
 Test coverage:

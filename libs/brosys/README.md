@@ -1,18 +1,16 @@
 # brosys
 
-[![CI](https://github.com/wlejon/brosys/actions/workflows/ci.yml/badge.svg)](https://github.com/wlejon/brosys/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 System-services substrate for a desktop environment: battery and power state, audio sinks and
 sources, network connectivity and Wi-Fi management, Bluetooth, desktop notifications, the
-system tray, processes, the systemd journal, and disks (UDisks2). A standalone C++20 library with native platform backends for Linux, Windows,
-and macOS.
+system tray, processes, the systemd journal, and disks (UDisks2). A C++20 library embedded in
+`helm/libs/brosys` with native platform backends for Linux, Windows, and macOS.
 
-brosys sits in the desktop-environment layer of the
-[bro ecosystem](https://github.com/wlejon/bro/blob/main/docs/ecosystem.md). It is consumed by
-the [helm desktop runtime](https://github.com/wlejon/helm). The
-engine mounts its JavaScript binding (`brosys_api` in `src/api/`) onto `bro.sys`, providing
-desktop applications with unified reactive access to underlying hardware and OS services.
+brosys lives in `helm/libs/brosys`, builds into `helm_desktop` (`src/desktop/CMakeLists.txt`),
+and mounts its JavaScript binding (`brosys_api` in `src/api/`) onto `bro.sys`, providing the
+[helm desktop runtime](../../README.md) and desktop applications with unified reactive access
+to underlying hardware and OS services.
 
 ## Architecture & Model
 
@@ -80,66 +78,27 @@ Operating system integrations are implemented directly against native platform f
 | **Disks** | UDisks2 over D-Bus (`brodbus`): an ObjectManager mirror of drives and blocks (`Drive`, `Block`, `Partition`, `Filesystem`, `Loop`), `Mount`/`Unmount`, `Eject`/`PowerOff` (the drive's filesystems unmounted first), `NVMe.Controller` / `Drive.Ata` `SmartGetAttributes`; polkit may prompt (interactive authorization) | Unavailable (`create` says why) | Unavailable (`create` says why) |
 | **Processes** | `/proc/[pid]/stat`, `status`, `cmdline`; `kill` | Toolhelp32 + `GetProcessMemoryInfo` / `GetProcessTimes`; `WM_CLOSE` / `TerminateProcess` | `proc_listallpids` + `proc_pidinfo`; `kill` |
 | **Disk & Network Counters** | `/proc/diskstats` (physical disks per `/sys/block/*/device`), `/proc/net/dev` | `IOCTL_DISK_PERFORMANCE` per `\\.\PhysicalDriveN`, `GetIfTable2` | `IOBlockStorageDriver` statistics, `NET_RT_IFLIST2` + interface MIB |
-## Building & Dependencies
+## Building & Testing
 
-brosys requires CMake 3.24+ and a C++20 compiler.
+`brosys` lives in `helm/libs/brosys` and builds automatically into `helm_desktop` (`src/desktop/CMakeLists.txt`) with `BROSYS_ENABLE_API=ON`, mounting `bro.sys` into `helm` and `helm-headless`.
 
-### Dependencies
+### Platform Dependencies
 
-- **Linux:**
-  - Requires **[brodbus](https://github.com/wlejon/brodbus)** for D-Bus connection management and private bus isolation.
-  - Requires `libsystemd-dev` (sd-bus) >= 246 and `pkg-config`.
-  - Optionally requires `libpipewire-0.3-dev` for the PipeWire audio backend (`-DBROSYS_WITH_PIPEWIRE=ON`, default if found).
+- **Linux:** `brodbus` (resolved by `helm`'s `src/desktop/CMakeLists.txt`), `libsystemd-dev` (sd-bus >= 246), `pkg-config`, and optionally `libpipewire-0.3-dev` (`BROSYS_WITH_PIPEWIRE`).
 - **Windows:** MSVC 2022+; links `iphlpapi`, `wlanapi`, `powrprof`, `ole32`, `user32`.
 - **macOS:** Apple Clang (macOS 13+); links `IOKit`, `CoreAudio`, `SystemConfiguration`, `CoreWLAN`, `Network`.
 
-### Dependency Resolution (brodbus)
+### Build & Test (via `helm`)
 
-On Linux, `brosys` needs the `brodbus` library. There are no submodules: brodbus (and
-bronze, for the JavaScript binding) is a `bro_dependency()` pin in `CMakeLists.txt`,
-resolved through `cmake/bro_deps.cmake` in this order:
-1. **Existing CMake target:** An existing `brodbus` target (e.g. added by a superbuild).
-2. **Working tree:** `../brodbus` beside the top-level project (or `-DFETCHCONTENT_SOURCE_DIR_BRODBUS=<path>`).
-3. **Pinned commit:** fetched from GitHub at configure, so a plain `git clone` builds.
-
-### Standalone Build
+Build and run `brosys`'s tests from the `helm` repository root via `helm`'s `tests/desktop/` CTest suite:
 
 ```bash
-# Linux (GCC / Clang + Ninja)
-sudo apt install libsystemd-dev libpipewire-0.3-dev pkg-config ninja-build
-cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build-release
-ctest --test-dir build-release --output-on-failure
-
-# Windows (Visual Studio 2022)
-cmake -B build
-cmake --build build --config Release
-ctest --test-dir build -C Release --output-on-failure
-
-# macOS (Apple Clang + Ninja)
-cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build-release
-ctest --test-dir build-release --output-on-failure
+cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -Dbro_DIR=../bro/build-release
+cmake --build build-release --parallel 4
+ctest --test-dir build-release -R desktop-sys --output-on-failure
 ```
 
-### Consuming brosys
-
-Downstream projects link against `brosys::brosys`:
-
-```cmake
-add_subdirectory(path/to/brosys)
-target_link_libraries(your_target PRIVATE brosys::brosys)
-```
-
-The standalone Bronze JavaScript binding (`BROSYS_ENABLE_API`, on when brosys is the
-top-level project) builds `brosys_api` for the [bronze](https://github.com/wlejon/bronze)
-runtime. bronze (with brass) resolves like brodbus: `../bronze` beside the top-level project,
-else the head of its main branch. Set `-DBROSYS_ENABLE_API=OFF` to disable the JavaScript binding.
-
-## Tests & Test Oracles
-
-All tests use standard ctest without mock assertions in library code. Absent services or
-missing optional tools exit with status `77` (ctest skip) and output the skip reason.
+Absent services or missing optional tools exit with status `77` (CTest skip) and print the reason.
 
 ### Linux Isolation & Oracles
 

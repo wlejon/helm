@@ -1,17 +1,16 @@
 # brothumb
 
-[![CI](https://github.com/wlejon/brothumb/actions/workflows/ci.yml/badge.svg)](https://github.com/wlejon/brothumb/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Thumbnail service substrate for desktop environments: Freedesktop XDG thumbnail
 cache management, OS-native thumbnail extractors (Windows Shell, macOS Quick Look),
-and built-in procedural and image generators. A standalone C++20 library with its
-own CMake and ctest suite, with no dependency on bro or bronze core runtimes.
+and built-in procedural and image generators. A C++20 library embedded in
+`helm/libs/brothumb` that builds into `helm_desktop` (`src/desktop/CMakeLists.txt`)
+and mounts `bro.thumb` via `brothumb_api`.
 
-Part of the **[bro ecosystem](https://github.com/wlejon/bro/blob/main/docs/ecosystem.md)**.
-It builds on three sibling libraries:
+It builds on sibling libraries:
 
-- **[brovfs](https://github.com/wlejon/brovfs)** — decides what type a file is from
+- **`brovfs`** (`helm/libs/brovfs`) — decides what type a file is from
   content and name together, using the platform's type database (`shared-mime-info`
   on Linux, `UTType` on macOS, the Windows registry via `AssocQueryString`). The MIME
   type routes the file to the appropriate generator and is recorded in the thumbnail's
@@ -19,8 +18,7 @@ It builds on three sibling libraries:
 - **[broimage](https://github.com/wlejon/broimage)** — decodes raster images (PNG,
   JPEG, GIF, BMP, TGA, PSD, HDR, binary PNM; EXIF orientation applied), resizes them
   (area filter when shrinking, using premultiplied alpha to prevent dark fringing),
-  and encodes cached PNGs with Freedesktop `Thumb::*` text chunks. Configured lean
-  for brothumb (no tensor adapter, no JS API, no JIT compiler).
+  and encodes cached PNGs with Freedesktop `Thumb::*` text chunks.
 - **[bromath](https://github.com/wlejon/bromath)** — header-only vector and color
   math required by broimage.
 
@@ -100,60 +98,19 @@ int main() {
 }
 ```
 
-## Building
+## Building & Testing
 
-### Dependencies
+`brothumb` lives in `helm/libs/brothumb` and builds automatically into `helm_desktop` (`src/desktop/CMakeLists.txt`) with `BROTHUMB_ENABLE_API=ON`, mounting `bro.thumb` into `helm` and `helm-headless`.
 
-There are no submodules: brovfs, broimage, bromath (and bronze, for the JavaScript API) are
-`bro_dependency()` pins in `CMakeLists.txt`, resolved through `cmake/bro_deps.cmake` in this
-order:
-1. An existing CMake target (`brovfs`, `broimage`, `bromath`) a parent superbuild already added;
-2. A working tree beside the top-level project (`../brovfs`, `../broimage`, `../bromath`), or
-   `-DFETCHCONTENT_SOURCE_DIR_<NAME>=<path>`;
-3. The head of its main branch, fetched from GitHub at configure, so a plain `git clone` builds.
-
-### Consuming `brothumb` in CMake
-
-Consumers link the `brothumb::brothumb` alias target:
-
-```cmake
-add_subdirectory(path/to/brothumb)   # or bro_dependency(brothumb ...)
-target_link_libraries(my_app PRIVATE brothumb::brothumb)
-```
-
-### Build Commands
-
-#### Linux (GCC 12+ or Clang, Ninja)
+Build and run `brothumb`'s tests from the `helm` repository root via `helm`'s `tests/desktop/` CTest suite:
 
 ```bash
-sudo apt install cmake ninja-build pkg-config shared-mime-info poppler-utils file
-cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -Dbro_DIR=../bro/build-release
 cmake --build build-release --parallel 4
-ctest --test-dir build-release --output-on-failure -j 1
+ctest --test-dir build-release -R desktop-thumb --output-on-failure
 ```
 
-#### Windows (MSVC 2022)
-
-```powershell
-cmake -B build
-cmake --build build --config Release
-ctest --test-dir build -C Release --output-on-failure
-```
-
-#### macOS (Apple Clang 15+, Ninja)
-
-```bash
-brew install cmake ninja
-cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build-release --parallel 4
-ctest --test-dir build-release --output-on-failure -j 1
-```
-
-### Build Options
-
-- `-DBROTHUMB_BUILD_TESTS=ON|OFF` (default: ON when top-level): build test suite.
-- `-DBROTHUMB_COVERAGE=ON|OFF` (default: OFF): instrument GCC/Clang with gcov (`--coverage -O0 -g`).
-- `-DBROTHUMB_ENABLE_API=ON|OFF` (default: ON when top-level): build standalone Bronze JavaScript API (`brothumb_api`; bronze from `../bronze` or the head of its main branch).
+On Linux, install `shared-mime-info`, `poppler-utils`, and `file` for MIME sniffing and PDF thumbnail generation.
 
 ## Tests
 

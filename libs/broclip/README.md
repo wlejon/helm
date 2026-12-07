@@ -1,8 +1,8 @@
 # broclip
 
-Standalone C++20 clipboard history and data-control engine for the bro ecosystem and modern desktop environments.
+C++20 clipboard history and data-control engine embedded in `helm/libs/broclip` for the [helm](../../README.md) desktop shell and app runtime.
 
-`broclip` preserves clipboard content across application lifecycles, synchronizes primary selections, and manages multi-MIME stream caching with strict memory quotas.
+`broclip` preserves clipboard content across application lifecycles, synchronizes primary selections, and manages multi-MIME stream caching with strict memory quotas. It builds into `helm_desktop` (`src/desktop/CMakeLists.txt`) and exposes `bro.clip` via `broclip_api`.
 
 ---
 
@@ -77,28 +77,22 @@ broclip/
 
 ## Building and Testing
 
+`broclip` lives in `helm/libs/broclip` and builds automatically into `helm_desktop` (`src/desktop/CMakeLists.txt`) with `BROCLIP_ENABLE_API=ON`, mounting `bro.clip` into `helm` and `helm-headless`.
+
 ### Prerequisites
 
-- C++20 compliant compiler (GCC 11+, Clang 14+, MSVC 2022)
-- CMake 3.24+
-- Ninja build system
-- Linux dependencies: `libwayland-client`, `wayland-scanner`, `pkg-config`
-- Nothing else to check out: bronze (for the JavaScript binding) is a `bro_dependency()` pin in
-  `CMakeLists.txt` (`cmake/bro_deps.cmake`), taken from `../bronze` when that working tree
-  exists and otherwise fetched at configure.
+- C++20 compiler (GCC 12+, Clang 15+, MSVC 2022) and CMake 3.24+
+- Linux dependencies: `libwayland-dev`, `wayland-scanner` (`libwayland-bin`), `pkg-config`
 
-### Build
+### Build & Test (via `helm`)
 
 ```bash
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-ninja -C build
+cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -Dbro_DIR=../bro/build-release
+cmake --build build-release --parallel 4
+ctest --test-dir build-release --output-on-failure
 ```
 
-### Run Tests
-
-```bash
-ctest --test-dir build --output-on-failure
-```
+Desktop API integration tests live under `helm`'s `tests/desktop/` CTest suite.
 
 ---
 

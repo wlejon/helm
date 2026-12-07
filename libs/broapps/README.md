@@ -1,22 +1,19 @@
 # broapps
 
-[![CI](https://github.com/wlejon/broapps/actions/workflows/ci.yml/badge.svg)](https://github.com/wlejon/broapps/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Application catalog and scoped process execution substrate for a cross-platform desktop
 environment: discovering installed applications, launching processes in isolated scopes,
 querying and persisting file type (MIME) associations, tracking recent documents, and
-resolving desktop icon assets. A standalone C++20 library with native backends for Linux,
-Windows, and macOS.
+resolving desktop icon assets. A C++20 library embedded in `helm/libs/broapps` with native
+backends for Linux, Windows, and macOS.
 
-broapps sits in the desktop-environment layer of the
-[bro ecosystem](https://github.com/wlejon/bro/blob/main/docs/ecosystem.md). It builds directly
-on its sibling **[brovfs](https://github.com/wlejon/brovfs)** for file type querying
-(`brovfs::MimeDatabase`) and directory change monitoring (`brovfs::DirectoryWatcher`).
-The [helm desktop runtime](https://github.com/wlejon/helm) mounts its JavaScript binding
-(`broapps_api` in `src/api/`) onto `bro.apps`, exposing
-application search, process launching, and default app configuration to apps running on
-bronze.
+broapps lives in `helm/libs/broapps`, builds into `helm_desktop`
+(`src/desktop/CMakeLists.txt`), and depends on sibling **`brovfs`** (`helm/libs/brovfs`) for
+file type querying (`brovfs::MimeDatabase`) and directory change monitoring
+(`brovfs::DirectoryWatcher`). The [helm desktop runtime](../../README.md) mounts its
+JavaScript binding (`broapps_api` in `src/api/`) onto `bro.apps`, exposing application search,
+process launching, and default app configuration to apps running on Bronze.
 
 ## Architecture & Model
 
@@ -87,58 +84,19 @@ include/broapps/
 | **Icon Resolution** | Freedesktop Icon Theme Spec (theme hierarchies, `/usr/share/pixmaps`, size fallbacks) | Win32 icon extraction (`ExtractIconExW`, `PrivateExtractIconsW`) and index parsing | macOS `CoreTypes` bundle resources & `.icns` file resolution |
 | **Catalog Watcher** | `brovfs::DirectoryWatcher` (inotify) over XDG application directories | `brovfs::DirectoryWatcher` (ReadDirectoryChangesExW) over Start Menu directories | `brovfs::DirectoryWatcher` (FSEvents) over application bundle directories |
 
-## Building & Dependencies
+## Building & Testing
 
-broapps requires CMake 3.24+ and a C++20 compiler.
+`broapps` lives in `helm/libs/broapps` and is built automatically as part of `helm_desktop` (`src/desktop/CMakeLists.txt`) with `BROAPPS_ENABLE_API=ON`, mounting `bro.apps` into `helm` and `helm-headless`.
 
-### Dependency Resolution (brovfs)
-
-broapps depends on **[brovfs](https://github.com/wlejon/brovfs)**. There are no submodules:
-brovfs (and bronze, for the JavaScript binding) is a `bro_dependency()` pin in
-`CMakeLists.txt`, resolved through `cmake/bro_deps.cmake` in this order:
-1. **Existing CMake target:** Uses `brovfs` if already provided by a parent superbuild.
-2. **Working tree:** `../brovfs` beside the top-level project (or `-DFETCHCONTENT_SOURCE_DIR_BROVFS=<path>`).
-3. **Pinned commit:** fetched from GitHub at configure, so a plain `git clone` builds.
-
-### Standalone Build
+Build and test it from the `helm` repository root via `helm`'s `tests/desktop/` CTest suite:
 
 ```bash
-# Linux (GCC / Clang + Ninja)
-sudo apt install ninja-build shared-mime-info hicolor-icon-theme desktop-file-utils xdg-utils
-cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build-release
-ctest --test-dir build-release --output-on-failure
-
-# Windows (MSVC, Visual Studio 2022 or Ninja)
-cmake -B build
-cmake --build build --config Release
-ctest --test-dir build -C Release --output-on-failure
-
-# macOS (Apple Clang + Ninja)
-cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build-release
-ctest --test-dir build-release --output-on-failure
+cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -Dbro_DIR=../bro/build-release
+cmake --build build-release --parallel 4
+ctest --test-dir build-release -R desktop-apps --output-on-failure
 ```
 
-### Consuming broapps
-
-Downstream projects link against `broapps::broapps`:
-
-```cmake
-add_subdirectory(path/to/broapps)
-target_link_libraries(your_target PRIVATE broapps::broapps)
-```
-
-The standalone Bronze JavaScript binding (`BROAPPS_ENABLE_API`, on when broapps is the
-top-level project) compiles `broapps_api` for the [bronze](https://github.com/wlejon/bronze)
-runtime. bronze (with brass) resolves like brovfs: `../bronze` beside the top-level project,
-else the head of its main branch. Set `-DBROAPPS_ENABLE_API=OFF` to disable the JavaScript binding.
-
-## Tests & Verification
-
-The test suite runs real ctests without mocking library code. Tests exit with status `77`
-(skip) when an environment dependency is genuinely absent, printing an explanatory reason.
-Tests leave zero lasting changes or orphaned processes.
+On Linux, install `shared-mime-info`, `hicolor-icon-theme`, `desktop-file-utils`, and `xdg-utils` for full catalog and MIME integration. Tests exit with status `77` (skip) when an environment dependency is absent.
 
 ### Test Matrix
 

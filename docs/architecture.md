@@ -6,13 +6,17 @@ Helm is a standalone executable linking `libbro` (`bro_engine`, `bro_bronze_host
 
 ```text
 helm/
-├── CMakeLists.txt          # Build configuration (resolves bro, links bro_engine/bronze)
+├── AGENTS.md               # Developer and agent guide
+├── CMakeLists.txt          # Build configuration (prebuilt bro::libbro or subproject build)
 ├── README.md               # Quick overview and getting started
+├── cmake/
+│   └── bro_deps.cmake      # bro_dependency() resolution for bro and brodbus
 ├── docs/                   # Design, architecture, and reference documentation
+├── scripts/                # OS/VM provisioning helpers (setup-helm-arch.sh, setup-helm-user.ps1, create-arch-vm.ps1)
 ├── src/
-│   ├── main.cpp            # Shell & desktop app runtime entry point and CLI parser
+│   ├── main.cpp            # Shell & desktop app runtime entry point, CLI parser, ui.aot caching
 │   ├── headless_main.cpp   # Headless desktop shell & app test runner driver
-│   ├── desktop/            # Desktop host layer (4 Bronze JS modules + host hooks)
+│   ├── desktop/            # Desktop host layer (helm_desktop: libs/ + 4 Bronze JS modules + host hooks)
 │   ├── paths.h             # Filesystem & config path resolution
 │   └── paths.cpp
 ├── libs/                   # Embedded desktop C++ libraries (brovfs, brosys, broapps,
@@ -39,16 +43,21 @@ helm/
 │       ├── morph.js        # Shared-element morphs and the one-open-panel manager
 │       ├── islands.js      # The bar's three islands
 │       ├── activities.js   # Live activities shown in the clock island
+│       ├── agents.js       # Agent inbox traffic surface (bro.inbox / bro-ctl ask)
 │       ├── spaces.js       # Workspaces overview (left island's panel)
 │       ├── quicksettings.js# Quick settings (right island's panel)
 │       ├── calendar.js     # Calendar and notification center (center island's panel)
 │       ├── notify.js       # Notification server, toasts, history (bro.sys.notifications)
 │       ├── osd.js          # Volume / brightness OSD, stretched out of the status island
 │       ├── launcher.js     # Launcher: grid, search, calculator, actions, clipboard
+│       ├── file_catalog.js # Spotlight FileCatalogIndex for launcher (bro.table)
 │       ├── frames.js       # Window frames, borderless corner controls (Super+.), snap preview
 │       ├── switcher.js     # Alt+Tab window switcher
 │       ├── lock.js         # Lock screen and password auth (bro.cred)
 │       ├── permission_prompt.js # The system prompt for an app asking for a permission
+│       ├── permissions.js  # Shared bro.permissions grant-store subscription fan-out
+│       ├── portal.js       # XDG Desktop Portal backend (bro.portal)
+│       ├── remote.js       # Remote screen hosting lifecycle (bro.remote, HELM_REMOTE)
 │       ├── util.js         # DOM builder, app icons, time formatting
 │       ├── icons.js        # Inline SVG icon set
 │       ├── settings.js     # Shell preferences (bro.conf, helm.shell.*)
@@ -68,13 +77,19 @@ helm/
 │           └── pages/      # appearance, sound, network, bluetooth, displays,
 │                           # notifications, power, keyboard, apps, permissions, about
 └── tests/
+    ├── test_agents.js            # Agent inbox UI traffic
     ├── test_shell_boot.js        # Boot, islands, panels, launcher, Settings hook, hotkeys, live activities, lock fails closed
     ├── test_notifications.js     # Toasts, history, actions, Do Not Disturb, center panel
     ├── test_bar.js               # The bar's islands, spaces, Alt+Tab over stand-in windows
+    ├── test_file_catalog.js      # Launcher FileCatalogIndex queries
     ├── test_frames.js            # Frames, borderless maximize and its corner controls, snapping, over real Wayland clients
     ├── test_settings.js          # Settings: open/close, navigation, search, launcher, missing APIs (writes stubbed)
     ├── test_permission_prompt.js # The permission prompt: allow, deny, queueing, an asker quitting, Not now
-    └── test_shell_role.js        # Overlays reach bro.compositor.setShellOverlay
+    ├── test_permissions.js       # Live grant-store changes and dev-mode indicator
+    ├── test_portal.js            # XDG Desktop Portal integration
+    ├── test_remote.js            # Remote screen hosting toggle and status
+    ├── test_shell_role.js        # Overlays reach bro.compositor.setShellOverlay
+    └── desktop/                  # Desktop API & module tests (apps, conf, cred, decor, ime, keys, portal, sys, thumb, vfs)
 ```
 
 ## Permissions and the Session Prompt
@@ -105,9 +120,14 @@ The prompt is a modal card over a dimmed desk, above everything except the lock 
 
 ## Platform Modes
 
-### Dependency Resolution
+### Build Modes, Dependency Resolution & AOT
 
-`bro` is declared via `bro_dependency()` in `CMakeLists.txt` (`cmake/bro_deps.cmake`). It uses a sibling `../bro` working tree when present, and otherwise fetches `bro` at configure time (override with `-DFETCHCONTENT_SOURCE_DIR_BRO=<path>`). `bro` resolves its own dependencies the same way.
+- **Prebuilt `bro::libbro` (Linux / macOS, recommended):** Pass `-Dbro_DIR=../bro/build-release` to link `bro::libbro` from an existing `bro` build tree so `helm` and installed apps share one engine library.
+- **Subproject build:** Without `-Dbro_DIR`, `bro` is declared via `bro_dependency()` (`cmake/bro_deps.cmake`), using a sibling `../bro` checkout or fetching `bro` at configure time (override with `-DFETCHCONTENT_SOURCE_DIR_BRO=<path>`).
+- **Static engine / Windows:** On Windows (where `libbro.dll` exports only C entry points) or anywhere `-DHELM_STATIC_ENGINE=ON` is set, `helm` builds `bro` as a subproject and links `bro_engine`, `bro_bronze_host`, `bro_bronze_js`, and `bronze::runtime_shared`.
+- **Desktop JS PGO (`src/desktop/js/`):** Pass `-DHELM_JS_HARVEST_DIR=<dir>` to emit `.tfb` profile files during build/test, or `-DHELM_JS_PROFILE_DIR=<dir>` to feed `.tfb` profiles into `bronze build` (checked-in `src/desktop/js/profiles/*.tfb` are used automatically when present).
+- **Shell UI AOT cache (`ui.aot`):** At startup, `helm` loads AOT-compiled UI modules from `<configDir>/ui.aot` and rebuilds them via `helm-headless --no-gpu --shell-grants`. Set `HELM_NO_AOT=1` to disable AOT caching while developing `ui/`.
+- **App installation (`helm --install`):** `helm --install <app-dir> [--link] [--system] [--exec <helm>] [--no-exe]` installs a desktop app bound to `helm`'s desktop runtime (alongside `--uninstall`, `--list-apps`, `--permissions`, `--grant-app`, `--revoke-app`, and `--dev-mode`).
 
 ### Windows Shell Mode
 
@@ -130,14 +150,14 @@ broremote probe --ssh HOST --stats
 
 ## Headless Testing
 
-Run all headless UI integration tests through CTest, or execute an individual test script directly:
+Run all headless UI (`ui-*`), desktop API (`desktop-*`), and `bronze-check` tests through CTest, or execute an individual test script directly:
 
 ```bash
-ctest --test-dir build --output-on-failure
-./build/helm-headless ui/ tests/test_shell_boot.js
+ctest --test-dir build-release --output-on-failure
+./build-release/helm-headless ui/ tests/test_shell_boot.js
 ```
 
-When running `helm-headless` by hand, point `XDG_CONFIG_HOME` and `HELM_CONFIG_DIR` at scratch directories so the run does not modify your real settings (`ctest` sets both automatically). On Windows, `bro.conf` lives under `%APPDATA%\bro`, so point `APPDATA` at a scratch directory as well to avoid writing `[helm.shell]` into your real `settings.ini`.
+When running `helm-headless` by hand, point `XDG_CONFIG_HOME`, `HELM_CONFIG_DIR`, and `BRO_APP_HOME` at scratch directories so the run does not modify your real settings (`ctest` sets them automatically). On Windows, `bro.conf` lives under `%APPDATA%\bro`, so point `APPDATA` at a scratch directory as well to avoid writing `[helm.shell]` into your real `settings.ini`.
 
 Tests that drive Settings call `helm.settingsUi.stubWrites()` first so they never alter real volume, network, Bluetooth, power state, or default apps.
 

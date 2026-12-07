@@ -26,31 +26,43 @@ See [docs/design.md](docs/design.md) for the full Deep Glass design system, moti
 
 ## Building
 
-Requires CMake 3.24+, Ninja, and a C++20 compiler (GCC 12+, Clang 16+, or MSVC 2022). `bro` is resolved automatically from `../bro` when present, or fetched at configure time via `cmake/bro_deps.cmake`.
+Requires CMake 3.24+, Ninja (or MSVC 2022 on Windows), and a C++20 compiler (GCC 12+, Clang 16+, or MSVC 2022). `bro` is resolved from `../bro` when present, or fetched at configure time via `cmake/bro_deps.cmake`.
 
 ```bash
-cmake -B build -G Ninja
-ninja -C build
+# Linux / macOS — fast build linking a prebuilt bro::libbro (recommended)
+cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -Dbro_DIR=../bro/build-release
+cmake --build build-release --parallel 4
+
+# Linux / macOS — subproject build (builds bro inline; add -DHELM_STATIC_ENGINE=ON for static linking)
+cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-release --parallel 4
+
+# Windows (MSVC — links static engine libraries via subproject build)
+cmake -B build -DVCPKG_TARGET_TRIPLET=x64-windows
+cmake --build build --config Release --parallel 4
 ```
+
+Optional CMake cache variables for `src/desktop/js/` PGO builds: `-DHELM_JS_HARVEST_DIR=<dir>` (harvest `.tfb` profiles) and `-DHELM_JS_PROFILE_DIR=<dir>` (apply `.tfb` profiles).
 
 ## Running
 
 ```bash
-./build/helm --windowed           # run inside an existing desktop session
-./build/helm --drm                # run bare-metal on Linux DRM/KMS
-./build/helm --drm --remote       # host the screen over broremote
-./build/helm <app-dir | app-id>   # launch a helm desktop app
+./build-release/helm --windowed           # run inside an existing desktop session
+./build-release/helm --drm                # run bare-metal on Linux DRM/KMS
+./build-release/helm --drm --remote       # host the screen over broremote
+./build-release/helm <app-dir | app-id>   # launch a sandboxed helm desktop app
+./build-release/helm --install <app-dir> [--link] [--system]  # install a desktop app
 ```
 
-Helm also supports running as the Windows Winlogon shell (`--shell`) and serves `bro-ctl` agent control over `$XDG_RUNTIME_DIR/bro-control/display.sock` under DRM. See [docs/architecture.md](docs/architecture.md) for platform modes, remote hosting, and `bro-ctl` commands.
+The shell caches AOT-compiled UI modules in `<configDir>/ui.aot` (set `HELM_NO_AOT=1` to bypass). Helm also supports running as the Windows Winlogon shell (`--shell`) and serves `bro-ctl` agent control over `$XDG_RUNTIME_DIR/bro-control/display.sock` under DRM. See [docs/architecture.md](docs/architecture.md) for platform modes, remote hosting, and `bro-ctl` commands.
 
 ## Testing
 
 ```bash
-ctest --test-dir build --output-on-failure
+ctest --test-dir build-release --output-on-failure
 ```
 
-Individual headless tests run via `./build/helm-headless ui/ tests/test_shell_boot.js`. Point `XDG_CONFIG_HOME` and `HELM_CONFIG_DIR` (plus `APPDATA` on Windows) at scratch directories when running outside `ctest`; see [docs/architecture.md](docs/architecture.md#headless-testing).
+CTest runs `ui-*` shell UI tests, `desktop-*` desktop library/binding tests, and `bronze-check`. Individual headless tests run via `./build-release/helm-headless ui/ tests/test_shell_boot.js`. Point `XDG_CONFIG_HOME`, `HELM_CONFIG_DIR`, and `BRO_APP_HOME` (plus `APPDATA` on Windows) at scratch directories when running outside `ctest`; see [docs/architecture.md](docs/architecture.md#headless-testing).
 
 ## Common Shortcuts
 
@@ -68,6 +80,7 @@ Full shortcut table and global hotkey routing details live in [docs/architecture
 
 ## Documentation
 
+- [AGENTS.md](AGENTS.md) — Developer and agent guide: builds, AOT, testing, and conventions.
 - [Design & Shell Surfaces](docs/design.md) — Bar islands, Deep Glass tokens, borderless maximize, Settings pages, and live activities.
 - [Architecture & Runtime](docs/architecture.md) — Source tree, embedded desktop libs, permissions and prompt, Windows shell, remote hosting, testing, `bro-ctl`, and hotkeys.
 - [bro Ecosystem Index](https://github.com/wlejon/bro/blob/main/docs/ecosystem.md) — Repositories and dependency graph.
