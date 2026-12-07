@@ -12,6 +12,8 @@ const W = [
   { id: 2, appId: 'helm.term', title: 'Terminal', focused: true, workspaceId: 1, frame: { x: 300, y: 200, width: 700, height: 400 } },
   { id: 3, appId: 'helm.term', title: 'Terminal 2', focused: false, workspaceId: 1, frame: { x: 320, y: 220, width: 700, height: 400 } },
 ];
+helm.apps.byId.set('firefox', { id: 'firefox', name: 'Firefox', icon: '', exec: 'firefox', keywords: [], categories: [] });
+helm.apps.byId.set('helm.term', { id: 'helm.term', name: 'Terminal', icon: '', exec: 'helm-term', keywords: [], categories: [] });
 helm.windows.windows = () => W;
 helm.windows.workspaces = () => [{ id: 1, name: '1', active: true, windows: [1, 2, 3], focusOrder: [2, 1, 3], monitor: 1 }];
 helm.windows.focus = (id) => {
