@@ -79,17 +79,28 @@ services:
 ### Platform Dependencies
 
 - **Linux:** `brodbus` (resolved by `helm`'s `src/desktop/CMakeLists.txt`), `libsystemd-dev` (sd-bus >= 246), `libssl-dev` (OpenSSL libcrypto), and `libpam0g-dev` (`BROCRED_WITH_PAM`).
-- **Windows:** MSVC 2022+; links `advapi32`, `credui`, `user32`.
+- **Windows:** MSVC 2022+; links `advapi32`, `winbio`, `windowsapp`.
 - **macOS:** Apple Clang (macOS 13+); links `Security`, `OpenDirectory`, `LocalAuthentication`, `Foundation`.
 
-### Build & Test (via `helm`)
+### Build & Test
 
-Build and run `brocred`'s tests from the `helm` repository root via `helm`'s `tests/desktop/` CTest suite:
+`helm` embeds `brocred` with `BROCRED_ENABLE_API=ON` and `BROCRED_BUILD_TESTS=OFF`. From the `helm` repository root, run `helm`'s `bro.cred` JS binding test (`tests/desktop/cred/`):
 
 ```bash
 cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -Dbro_DIR=../bro/build-release
 cmake --build build-release --parallel 4
 ctest --test-dir build-release -R desktop-cred --output-on-failure
+```
+
+To build and run `brocred`'s standalone C++ backend tests and `brocred_test_api` suite, configure `libs/brocred` directly from the `helm` repository root:
+
+```bash
+cmake -S libs/brocred -B build-brocred -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DFETCHCONTENT_SOURCE_DIR_BRODBUS=../brodbus \
+  -DFETCHCONTENT_SOURCE_DIR_BRONZE=../bronze \
+  -DFETCHCONTENT_SOURCE_DIR_BRASS=../brass
+cmake --build build-brocred --parallel 4
+ctest --test-dir build-brocred --output-on-failure
 ```
 
 When an optional OS service or prerequisite tool is absent, tests exit with status `77` (CTest skip). Tests storing credentials in real OS stores isolate items with unique prefixes and clean up via RAII.
@@ -104,5 +115,5 @@ tests require explicit environment variable opt-in:
 | `BROCRED_TEST_AUTH=1` | Linux, Windows | Enables wrong-password verification attempts against the currently logged-in account in `test_*_verifier`. Because repeated wrong attempts trigger OS account lockout policies (Windows locks after 10 failed attempts; Linux `pam_faillock` after 3), this test is disabled by default. When omitted, verifier tests run only against accounts known not to exist. |
 | `BROCRED_TEST_TEMP_KEYCHAIN=1` | macOS | Executes keychain tests against an unlocked temporary keychain made the default for the duration of the test. Necessary for headless or SSH CI sessions where the default login keychain is locked. It temporarily modifies the user's keychain search list and restores it upon completion. |
 
-In CI environments, both `BROCRED_TEST_AUTH=1` and `BROCRED_TEST_TEMP_KEYCHAIN=1` are enabled
-on disposable virtual machines.
+Enable `BROCRED_TEST_AUTH=1` or `BROCRED_TEST_TEMP_KEYCHAIN=1` only on disposable test machines
+or VMs when running the standalone `build-brocred` CTest suite.

@@ -33,8 +33,10 @@ C++20 clipboard history and data-control engine embedded in `helm/libs/broclip` 
 ```
 broclip/
 ├── CMakeLists.txt            # CMake build configuration with memory-bounded job pools
+├── LICENSE                   # MIT license
 ├── include/
 │   └── broclip/
+│       ├── api.h             # Bronze JavaScript binding entry point (broclip_api)
 │       ├── backend.h         # Abstract platform backend interface
 │       ├── broclip.h         # Umbrella include
 │       ├── clip.h            # ClipboardManager and RAII ListenerSlot
@@ -56,6 +58,7 @@ broclip/
 │   ├── mime_stream.cpp       # Streaming pipes and data inspection
 │   ├── ring_store.cpp        # Thread-safe LRU ring buffer and search
 │   ├── types.cpp             # Core types, MIME matching, ClipEntry helpers
+│   ├── api/                  # Bronze JavaScript bindings (bro.clip)
 │   ├── linux/
 │   │   └── data_control.cpp  # Wayland data-control client implementation
 │   ├── mac/
@@ -66,6 +69,8 @@ broclip/
 └── tests/
     ├── check.h               # Assertion-free test harness
     ├── CMakeLists.txt
+    ├── no_dialogs.cpp        # Disables interactive crash dialogs on Windows test runs
+    ├── test_api.cpp          # Bronze JavaScript API tests
     ├── test_clip_types.cpp
     ├── test_clipboard_manager.cpp
     ├── test_data_control.cpp
@@ -84,15 +89,17 @@ broclip/
 - C++20 compiler (GCC 12+, Clang 15+, MSVC 2022) and CMake 3.24+
 - Linux dependencies: `libwayland-dev`, `wayland-scanner` (`libwayland-bin`), `pkg-config`
 
-### Build & Test (via `helm`)
+### Build & Test
+
+`helm` embeds `broclip` with `BROCLIP_BUILD_TESTS=OFF` and does not include a `tests/desktop/clip/` suite. To build and run `broclip`'s C++ unit and Bronze API tests, configure `libs/broclip` directly from the `helm` repository root:
 
 ```bash
-cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -Dbro_DIR=../bro/build-release
-cmake --build build-release --parallel 4
-ctest --test-dir build-release --output-on-failure
+cmake -S libs/broclip -B build-broclip -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DFETCHCONTENT_SOURCE_DIR_BRONZE=../bronze \
+  -DFETCHCONTENT_SOURCE_DIR_BRASS=../brass
+cmake --build build-broclip --parallel 4
+ctest --test-dir build-broclip --output-on-failure
 ```
-
-Desktop API integration tests live under `helm`'s `tests/desktop/` CTest suite.
 
 ---
 

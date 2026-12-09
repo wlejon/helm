@@ -57,23 +57,23 @@
 
 ## Requirements
 
-- Linux
-- C++20 compliant compiler (GCC 12+, Clang 15+)
+- C++20 compliant compiler (GCC 12+, Clang 15+, Apple Clang, or MSVC 2022+) — `StreamGraph`, `PolicyManager`, and `bropulse_api` compile cross-platform on Linux, Windows, and macOS
 - CMake 3.24+
-- Ninja build system
-- `libpipewire-0.3` (>= 0.3.0)
-- `libpulse` (>= 15.0)
+- Ninja build system (or Visual Studio on Windows)
+- Linux (`BROPULSE_LINUX_BACKENDS`): `libpipewire-0.3` (>= 0.3.0) and `libpulse` (>= 15.0)
 
 ## Building & Testing
 
-`bropulse` lives in `helm/libs/bropulse` and builds automatically into `helm_desktop` (`src/desktop/CMakeLists.txt`) with `BROPULSE_ENABLE_API=ON`, mounting `bro.pulse` into `helm` and `helm-headless`.
+`bropulse` lives in `helm/libs/bropulse` and builds automatically into `helm_desktop` (`src/desktop/CMakeLists.txt`) with `BROPULSE_ENABLE_API=ON` and `BROPULSE_BUILD_TESTS=OFF`, mounting `bro.pulse` into `helm` and `helm-headless`.
 
-Build and run tests from the `helm` repository root via `helm`'s `tests/desktop/` CTest suite:
+`helm` does not include a `tests/desktop/pulse/` suite. To build and run `bropulse`'s C++ unit and Bronze API tests, configure `libs/bropulse` directly from the `helm` repository root:
 
 ```bash
-cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -Dbro_DIR=../bro/build-release
-cmake --build build-release --parallel 4
-ctest --test-dir build-release --output-on-failure
+cmake -S libs/bropulse -B build-bropulse -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DFETCHCONTENT_SOURCE_DIR_BRONZE=../bronze \
+  -DFETCHCONTENT_SOURCE_DIR_BRASS=../brass
+cmake --build build-bropulse --parallel 4
+ctest --test-dir build-bropulse --output-on-failure
 ```
 
 ## Example Usage

@@ -25,6 +25,7 @@ Within the desktop stack, `brompris` sits alongside `brosys`, `broportal`, and `
 
 ```
 include/brompris/
+├── api.h              # Bronze JavaScript binding entry point (brompris_api)
 ├── brompris.h         # Umbrella header
 ├── metadata.h         # MediaMetadata, PlaybackStatus, LoopStatus, ShuffleStatus
 ├── controller.h       # PlaybackController abstract transport interface
@@ -34,6 +35,7 @@ include/brompris/
 └── mpris.h            # MediaPlayer & MediaManager discovery coordinators
 
 src/
+├── api/               # Bronze JavaScript bindings (bro.mpris)
 ├── metadata.cpp       # MediaMetadata codecs & MPRIS dictionary parser
 ├── player_model.cpp   # State mutations & playback position interpolator
 ├── media_player.cpp   # MediaPlayer instance & observer dispatch
@@ -88,14 +90,17 @@ src/
 - **CMake 3.24+** and a **C++20** compiler (GCC 12+, Clang 15+, MSVC 2022+).
 - **Linux**: `libsystemd-dev` (sd-bus >= 246), `brodbus` (resolved by `helm`), and `dbus-daemon` (for private bus tests).
 
-### Build & Test (via `helm`)
+### Build & Test
 
-Build and run tests from the `helm` repository root via `helm`'s `tests/desktop/` CTest suite:
+`helm` embeds `brompris` with `BROMPRIS_BUILD_TESTS=OFF` and does not include a `tests/desktop/mpris/` suite. To build and run `brompris`'s C++ unit, private D-Bus, and Bronze API tests, configure `libs/brompris` directly from the `helm` repository root:
 
 ```bash
-cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -Dbro_DIR=../bro/build-release
-cmake --build build-release --parallel 4
-ctest --test-dir build-release --output-on-failure
+cmake -S libs/brompris -B build-brompris -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DFETCHCONTENT_SOURCE_DIR_BRODBUS=../brodbus \
+  -DFETCHCONTENT_SOURCE_DIR_BRONZE=../bronze \
+  -DFETCHCONTENT_SOURCE_DIR_BRASS=../brass
+cmake --build build-brompris --parallel 4
+ctest --test-dir build-brompris --output-on-failure
 ```
 
 Test coverage:

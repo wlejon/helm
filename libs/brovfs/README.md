@@ -69,6 +69,8 @@ include/brovfs/
   mime.h          Magic-byte sniffing, MimeDatabase (system + deterministic built-in), globs
   worker.h        FileOpsWorker background queue with progress, pause, resume, and cancel
   event_queue.h   Thread-safe MessageQueue<T>
+  usage.h         Multi-threaded recursive disk-usage tree scanner (bro.vfs.usage)
+  version.h       Library version query
   api.h           Bronze JavaScript binding entry point (brovfs_api)
 ```
 
@@ -98,14 +100,24 @@ include/brovfs/
 
 ## Building & Testing
 
-`brovfs` lives in `helm/libs/brovfs` and builds automatically into `helm_desktop` (`src/desktop/CMakeLists.txt`) with `BROVFS_ENABLE_API=ON`, mounting `bro.vfs` into `helm` and `helm-headless`.
+`brovfs` lives in `helm/libs/brovfs` and builds automatically into `helm_desktop` (`src/desktop/CMakeLists.txt`) with `BROVFS_ENABLE_API=ON` and `BROVFS_BUILD_TESTS=OFF`, mounting `bro.vfs` into `helm` and `helm-headless`.
 
-Build and run `brovfs`'s tests from the `helm` repository root via `helm`'s `tests/desktop/` CTest suite:
+From the `helm` repository root, run `helm`'s `bro.vfs` JS integration test (`tests/desktop/vfs/`):
 
 ```bash
 cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -Dbro_DIR=../bro/build-release
 cmake --build build-release --parallel 4
 ctest --test-dir build-release -R desktop-vfs --output-on-failure
+```
+
+To build and run `brovfs`'s standalone top-level C++ filesystem and Bronze API tests (`libs/brovfs/tests/`), configure `libs/brovfs` directly from the `helm` repository root:
+
+```bash
+cmake -S libs/brovfs -B build-brovfs -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DFETCHCONTENT_SOURCE_DIR_BRONZE=../bronze \
+  -DFETCHCONTENT_SOURCE_DIR_BRASS=../brass
+cmake --build build-brovfs --parallel 4
+ctest --test-dir build-brovfs --output-on-failure
 ```
 
 ## Tests
@@ -130,5 +142,5 @@ absent, tests exit with status `77` (ctest skip) and report the exact reason:
   continue to run.
 - **Windows Recycle Bin Isolation:** Shell Recycle Bin tests operate strictly on uniquely
   named temporary items created by the test harness and clean them up during teardown.
-- **Coverage:** Linux GCC/Clang builds support `-DBROVFS_COVERAGE=ON` for branch coverage
-  reporting with `gcovr`.
+- **Coverage:** Standalone top-level `libs/brovfs` Linux GCC/Clang builds support
+  `-DBROVFS_COVERAGE=ON` for branch coverage reporting with `gcovr`.

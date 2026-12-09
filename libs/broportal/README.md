@@ -61,14 +61,25 @@ through their own bus clients.
   Linux tests also use `dbus-daemon`, `dbus-send`, `gdbus` (`libglib2.0-bin`), and `xdg-desktop-portal` when present.
 - **Windows / macOS**: No external packages required.
 
-### Build & Test (via `helm`)
+### Build & Test
 
-Build and run `broportal`'s tests from the `helm` repository root via `helm`'s `tests/desktop/` CTest suite:
+`helm` embeds `broportal` with `BROPORTAL_ENABLE_API=ON` and `BROPORTAL_BUILD_TESTS=OFF`. From the `helm` repository root, run `helm`'s JS portal tests (`tests/desktop/portal/`):
 
 ```bash
 cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -Dbro_DIR=../bro/build-release
 cmake --build build-release --parallel 4
 ctest --test-dir build-release -R "portal" --output-on-failure
+```
+
+To build and run the 16 standalone C++ D-Bus and Bronze API test suites (`libs/broportal/tests/`), configure `libs/broportal` directly from the `helm` repository root:
+
+```bash
+cmake -S libs/broportal -B build-broportal -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DFETCHCONTENT_SOURCE_DIR_BRODBUS=../brodbus \
+  -DFETCHCONTENT_SOURCE_DIR_BRONZE=../bronze \
+  -DFETCHCONTENT_SOURCE_DIR_BRASS=../brass
+cmake --build build-broportal --parallel 4
+ctest --test-dir build-broportal --output-on-failure
 ```
 
 ## API overview
@@ -158,7 +169,7 @@ The test suite contains 16 test suites covering all backend interfaces and integ
 | `test_full_backend` | Linux | private `dbus-daemon` + introspection | Introspection of all eight interfaces, version properties, name release on `stop()` |
 | `test_concurrency` | Linux | private `dbus-daemon` + worker threads | Multithreaded signal emission, mid-dispatch callback swapping, and non-blocking asynchronous modal dialog responses |
 | `test_xdp_frontend` | Linux | private `dbus-daemon` + real `xdg-desktop-portal` | Distribution's `xdg-desktop-portal` frontend in front of backend: `Settings.ReadOne` and `FileChooser.OpenFile` answered through it |
-| `broportal_test_api` | Linux / Windows (when API enabled) | Bronze runtime | Bronze JavaScript bindings (`broportal_api`) and garbage collection stress testing |
+| `broportal_test_api` (`_gc_stress`) | everywhere (when API & `brass` backend enabled) | Bronze runtime | Bronze JavaScript bindings (`broportal_api`) and garbage collection stress testing |
 
 ### Test fixtures & CI skipping
 

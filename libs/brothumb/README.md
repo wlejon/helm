@@ -47,6 +47,7 @@ Stated honestly, what was verified where:
 
 ```
 include/brothumb/
+  api.h             Bronze JavaScript binding entry point (brothumb_api)
   common.h          Result, Image (straight RGBA8), ThumbnailSize, ThumbnailOptions, PlatformCapabilities
   event_queue.h     MessageQueue<T> (thread-safe, multi-producer single-consumer)
   uri.h             Canonical RFC 3986 / Freedesktop file:// URI conversion, MD5 & SHA-256
@@ -82,7 +83,8 @@ int main() {
     brothumb::RequestId id = service->request("/path/to/photo.jpg", opts);
 
     // Synchronous fetch is also available when needed:
-    // auto result = service->get_sync("/path/to/photo.jpg", opts);
+    // brothumb::Image img;
+    // auto result = service->get_sync("/path/to/photo.jpg", opts, img);
 
     // On the host thread (e.g. main/render loop):
     for (auto& ev : service->events().drain()) {
@@ -100,14 +102,26 @@ int main() {
 
 ## Building & Testing
 
-`brothumb` lives in `helm/libs/brothumb` and builds automatically into `helm_desktop` (`src/desktop/CMakeLists.txt`) with `BROTHUMB_ENABLE_API=ON`, mounting `bro.thumb` into `helm` and `helm-headless`.
+`brothumb` lives in `helm/libs/brothumb` and builds automatically into `helm_desktop` (`src/desktop/CMakeLists.txt`) with `BROTHUMB_ENABLE_API=ON` and `BROTHUMB_BUILD_TESTS=OFF`, mounting `bro.thumb` into `helm` and `helm-headless`.
 
-Build and run `brothumb`'s tests from the `helm` repository root via `helm`'s `tests/desktop/` CTest suite:
+From the `helm` repository root, run `helm`'s `bro.thumb` JS integration tests (`tests/desktop/thumb/`):
 
 ```bash
 cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -Dbro_DIR=../bro/build-release
 cmake --build build-release --parallel 4
 ctest --test-dir build-release -R desktop-thumb --output-on-failure
+```
+
+To build and run `brothumb`'s standalone C++ and Bronze API tests (`libs/brothumb/tests/`), configure `libs/brothumb` directly from the `helm` repository root:
+
+```bash
+cmake -S libs/brothumb -B build-brothumb -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DFETCHCONTENT_SOURCE_DIR_BROMATH=../bromath \
+  -DFETCHCONTENT_SOURCE_DIR_BROIMAGE=../broimage \
+  -DFETCHCONTENT_SOURCE_DIR_BRONZE=../bronze \
+  -DFETCHCONTENT_SOURCE_DIR_BRASS=../brass
+cmake --build build-brothumb --parallel 4
+ctest --test-dir build-brothumb --output-on-failure
 ```
 
 On Linux, install `shared-mime-info`, `poppler-utils`, and `file` for MIME sniffing and PDF thumbnail generation.

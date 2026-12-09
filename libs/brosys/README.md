@@ -56,6 +56,7 @@ include/brosys/
                     text), backward paging by cursor, live follow
   disks.h           DiskService: drives and block devices, mount/unmount, eject, power off,
                     SMART (NVMe and ATA), change events
+  io_counters.h     Disk & network I/O byte/op counters across physical drives and interfaces
   api.h             Bronze JavaScript binding entry point (brosys_api)
 ```
 
@@ -85,17 +86,28 @@ Operating system integrations are implemented directly against native platform f
 ### Platform Dependencies
 
 - **Linux:** `brodbus` (resolved by `helm`'s `src/desktop/CMakeLists.txt`), `libsystemd-dev` (sd-bus >= 246), `pkg-config`, and optionally `libpipewire-0.3-dev` (`BROSYS_WITH_PIPEWIRE`).
-- **Windows:** MSVC 2022+; links `iphlpapi`, `wlanapi`, `powrprof`, `ole32`, `user32`.
-- **macOS:** Apple Clang (macOS 13+); links `IOKit`, `CoreAudio`, `SystemConfiguration`, `CoreWLAN`, `Network`.
+- **Windows:** MSVC 2022+; links `user32`, `gdi32`, `shell32`, `ole32`, `oleaut32`, `advapi32`, `powrprof`, `setupapi`, `iphlpapi`, `ws2_32`, `wlanapi`, `bthprops`, `uuid`.
+- **macOS:** Apple Clang (macOS 13+); links `CoreFoundation`, `Foundation`, `IOKit`, `CoreAudio`, `AudioToolbox`, `CoreServices`, `SystemConfiguration`, `CoreWLAN`, `Network`, `AppKit`.
 
-### Build & Test (via `helm`)
+### Build & Test
 
-Build and run `brosys`'s tests from the `helm` repository root via `helm`'s `tests/desktop/` CTest suite:
+`helm` embeds `brosys` with `BROSYS_ENABLE_API=ON` and `BROSYS_BUILD_TESTS=OFF`. From the `helm` repository root, run `helm`'s `bro.sys` JS integration tests (`tests/desktop/sys/`):
 
 ```bash
 cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -Dbro_DIR=../bro/build-release
 cmake --build build-release --parallel 4
 ctest --test-dir build-release -R desktop-sys --output-on-failure
+```
+
+To build and run `brosys`'s standalone C++ backend and private-bus tests (`libs/brosys/tests/`), configure `libs/brosys` directly from the `helm` repository root:
+
+```bash
+cmake -S libs/brosys -B build-brosys -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DFETCHCONTENT_SOURCE_DIR_BRODBUS=../brodbus \
+  -DFETCHCONTENT_SOURCE_DIR_BRONZE=../bronze \
+  -DFETCHCONTENT_SOURCE_DIR_BRASS=../brass
+cmake --build build-brosys --parallel 4
+ctest --test-dir build-brosys --output-on-failure
 ```
 
 Absent services or missing optional tools exit with status `77` (CTest skip) and print the reason.

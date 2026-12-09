@@ -86,14 +86,24 @@ include/broapps/
 
 ## Building & Testing
 
-`broapps` lives in `helm/libs/broapps` and is built automatically as part of `helm_desktop` (`src/desktop/CMakeLists.txt`) with `BROAPPS_ENABLE_API=ON`, mounting `bro.apps` into `helm` and `helm-headless`.
+`broapps` lives in `helm/libs/broapps` and is built automatically as part of `helm_desktop` (`src/desktop/CMakeLists.txt`) with `BROAPPS_ENABLE_API=ON` and `BROAPPS_BUILD_TESTS=OFF`, mounting `bro.apps` into `helm` and `helm-headless`.
 
-Build and test it from the `helm` repository root via `helm`'s `tests/desktop/` CTest suite:
+From the `helm` repository root, run `helm`'s `bro.apps` JS integration tests (`tests/desktop/apps/`):
 
 ```bash
 cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -Dbro_DIR=../bro/build-release
 cmake --build build-release --parallel 4
 ctest --test-dir build-release -R desktop-apps --output-on-failure
+```
+
+To build and run `broapps`'s C++ unit and Bronze API tests (`libs/broapps/tests/`), configure `libs/broapps` directly from the `helm` repository root:
+
+```bash
+cmake -S libs/broapps -B build-broapps -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DFETCHCONTENT_SOURCE_DIR_BRONZE=../bronze \
+  -DFETCHCONTENT_SOURCE_DIR_BRASS=../brass
+cmake --build build-broapps --parallel 4
+ctest --test-dir build-broapps --output-on-failure
 ```
 
 On Linux, install `shared-mime-info`, `hicolor-icon-theme`, `desktop-file-utils`, and `xdg-utils` for full catalog and MIME integration. Tests exit with status `77` (skip) when an environment dependency is absent.
@@ -123,6 +133,8 @@ On Linux, install `shared-mime-info`, `hicolor-icon-theme`, `desktop-file-utils`
 | `test_mac_mime` | macOS | LaunchServices MIME and UTI handler candidate queries |
 | `test_mac_recent` | macOS | macOS recent items property list serialization |
 | `test_mac_icon` | macOS | CoreTypes `.icns` asset resolution |
+| `broapps_test_api` (`_gc_stress`) | Linux | End-to-end `bro.apps` Bronze JS bindings and GC stress over a scratch `.desktop` catalog |
+| `broapps_test_api_gate` | All | Capability access-gate enforcement on `bro.apps` against in-process fake services |
 
 ### Real Process Lifecycle & MIME Persistence Testing
 

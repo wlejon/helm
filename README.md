@@ -13,14 +13,14 @@ Helm keeps one slim bar along the bottom edge, leaving everything else between y
 - **Left island (Spaces)** — Launcher mark, workspaces, and focused app; morphs into a live miniature overview of every workspace and window.
 - **Center island (Clock & Notifications)** — Clock, unread count, and live activities (`helm.activities`); morphs into the calendar and notification center with rising toasts.
 - **Right island (Status & Quick Settings)** — System tray and status; morphs into Quick Settings (audio, brightness, Wi-Fi, Bluetooth, night light, DND, media, power) and the OSD.
-- **Overlays & frames** — Searchable launcher (apps, settings, calculator, actions, clipboard), `Alt+Tab` switcher, `bro.cred` lock screen, and borderless maximized windows with top-right corner controls (`Super+.`).
+- **Overlays & frames** — Searchable launcher (apps, settings, files, calculator, actions, clipboard), `Alt+Tab` switcher, `bro.cred` lock screen, and borderless maximized windows with top-right corner controls (`Super+.`).
 - **Deep Glass Settings** — Searchable settings window (`Super+,`) controlling real system state across Appearance, Sound, Network, Bluetooth, Displays, Notifications, Power, Keyboard, Default Apps, App Permissions, and About.
 
 See [docs/design.md](docs/design.md) for the full Deep Glass design system, motion rules, window behavior, and Settings reference.
 
 ## Architecture Highlights
 
-- **Embedded desktop libs (`libs/`)** — C++ desktop modules (`brovfs`, `brosys`, `broapps`, `brothumb`, `brocred`, `broportal`, `broclip`, `brompris`, `bropulse`) bound into Bronze JS via `src/desktop/`.
+- **Embedded desktop libs (`libs/` & `src/desktop/`)** — Each C++ desktop module (`brovfs`, `brosys`, `broapps`, `brothumb`, `brocred`, `broportal`, `broclip`, `brompris`, `bropulse`) owns its `<name>_api` binding in `libs/<name>/src/api/`, paired with compiled Bronze JS modules (`conf`, `decor`, `keys`, `ime` in `src/desktop/js/`) and mounted onto `bro.*` by `src/desktop/desktop_host.cpp`.
 - **Web-stack shell UI (`ui/`)** — HTML5, CSS Level 5 with Oklch tokens (`htmlayout`), and modular ES JavaScript running in Bronze.
 - **Host-managed permissions** — `src/main.cpp` grants the shell UI full host capabilities, while launched apps run sandboxed under their own `bro.json` grants and prompt through `ui/js/permission_prompt.js`.
 
@@ -51,7 +51,8 @@ Optional CMake cache variables for `src/desktop/js/` PGO builds: `-DHELM_JS_HARV
 ./build-release/helm --drm                # run bare-metal on Linux DRM/KMS
 ./build-release/helm --drm --remote       # host the screen over broremote
 ./build-release/helm <app-dir | app-id>   # launch a sandboxed helm desktop app
-./build-release/helm --install <app-dir> [--link] [--system]  # install a desktop app
+./build-release/helm --install <app-dir> [--link] [--system] [--exec <helm>] [--no-exe]  # install a desktop app
+./build-release/helm --uninstall <app-id> | --list-apps | --permissions [<app>] | --grant-app | --revoke-app | --reset-app | --dev-mode
 ```
 
 The shell caches AOT-compiled UI modules in `<configDir>/ui.aot` (set `HELM_NO_AOT=1` to bypass). Helm also supports running as the Windows Winlogon shell (`--shell`) and serves `bro-ctl` agent control over `$XDG_RUNTIME_DIR/bro-control/display.sock` under DRM. See [docs/architecture.md](docs/architecture.md) for platform modes, remote hosting, and `bro-ctl` commands.
@@ -62,7 +63,7 @@ The shell caches AOT-compiled UI modules in `<configDir>/ui.aot` (set `HELM_NO_A
 ctest --test-dir build-release --output-on-failure
 ```
 
-CTest runs `ui-*` shell UI tests, `desktop-*` desktop library/binding tests, and `bronze-check`. Individual headless tests run via `./build-release/helm-headless ui/ tests/test_shell_boot.js`. Point `XDG_CONFIG_HOME`, `HELM_CONFIG_DIR`, and `BRO_APP_HOME` (plus `APPDATA` on Windows) at scratch directories when running outside `ctest`; see [docs/architecture.md](docs/architecture.md#headless-testing).
+CTest runs `ui-*` shell UI tests, `desktop-*` desktop API/module tests, and `bronze-check`. Individual headless shell tests run via `./build-release/helm-headless ui/ tests/test_shell_boot.js`, and individual desktop API tests run via `./build-release/helm-headless --grant <caps> tests/desktop/test_app tests/desktop/<group>/test_<name>.js`. Point `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `HELM_CONFIG_DIR`, and `BRO_APP_HOME` (plus `APPDATA` on Windows) at scratch directories when running outside `ctest`; see [docs/architecture.md](docs/architecture.md#headless-testing).
 
 ## Common Shortcuts
 
