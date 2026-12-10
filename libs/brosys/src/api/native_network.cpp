@@ -336,10 +336,9 @@ void tickNetwork() {
 }
 
 void shutdownNetwork() {
-    for (auto& scan : g_pendingWifiScans) {
-        ev::Persistent err(ev::fromUtf8("NetworkService shut down"));
-        ev::rejectPromise(scan.promise->get(), err.get());
-    }
+    // Dropped, not rejected: the page that asked is going (a reload, the
+    // exit), and a rejection's reactions would run after its modules are
+    // unloaded.
     g_pendingWifiScans.clear();
 }
 

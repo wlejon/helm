@@ -418,9 +418,10 @@ void cancelAllPendingThumbRequests() {
         if (svc) {
             svc->cancel(reqId);
         }
-        ev::Persistent err(makeError("Thumbnail service shut down"));
-        ev::rejectPromise(req.promise.get(), err.get());
     }
+    // Dropped, not rejected: the page that asked is going (a reload, the
+    // exit), and a rejection's reactions would run after its modules are
+    // unloaded.
     g_pending_requests.clear();
 }
 
