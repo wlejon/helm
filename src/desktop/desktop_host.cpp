@@ -85,90 +85,46 @@ void installDesktopRootApis(bro::engine::Engine& engine) {
     if (installHooks) s_hookedEngine = &engine;
 
     broapps::api::installApps();
-    if (installHooks) {
-        engine.addFramePump([] {
-            broapps::api::tickAppsAsync();
-            if (ev::microtasksPending()) ev::drainMicrotasks();
-        });
-        engine.addShutdownHook([] { broapps::api::shutdownAppsAsync(); });
-    }
-
     brovfs::api::installVfs();
-    if (installHooks) {
-        engine.addFramePump([] {
-            brovfs::api::tickVfsAsync();
-            if (ev::microtasksPending()) ev::drainMicrotasks();
-        });
-        engine.addShutdownHook([] { brovfs::api::shutdownVfsAsync(); });
-    }
-
     installThumbCacheDirIfIsolated();
     brothumb::api::installThumb();
+    brocred::api::installCred();
+    brosys::api::installSys();
+    broportal::api::installPortal();
+    broclip::api::installClip();
+    brompris::api::setSessionAccess(engine.displayMode() != bro::engine::DisplayMode::Headless);
+    brompris::api::installMpris();
+    bropulse::api::installPulse();
+    installConfHooks(engine);
+
     if (installHooks) {
         brothumb::api::setWake(&bro::util::wakeMainLoop);
         engine.addFramePump([] {
+            broapps::api::tickAppsAsync();
+            brovfs::api::tickVfsAsync();
             brothumb::api::tickThumbAsync();
-            if (ev::microtasksPending()) ev::drainMicrotasks();
-        });
-        engine.addShutdownHook([] { brothumb::api::shutdownThumbAsync(); });
-    }
-
-    brocred::api::installCred();
-    if (installHooks) {
-        engine.addFramePump([] {
             brocred::api::tickCredAsync();
-            if (ev::microtasksPending()) ev::drainMicrotasks();
-        });
-        engine.addShutdownHook([] { brocred::api::shutdownCredAsync(); });
-    }
-
-    brosys::api::installSys();
-    if (installHooks) {
-        engine.addFramePump([] {
             brosys::api::tickSysAsync();
-            if (ev::microtasksPending()) ev::drainMicrotasks();
-        });
-        engine.addShutdownHook([] { brosys::api::shutdownSysAsync(); });
-    }
-
-    broportal::api::installPortal();
-    if (installHooks) {
-        engine.addFramePump([] {
             broportal::api::tickPortalAsync();
-            if (ev::microtasksPending()) ev::drainMicrotasks();
-        });
-        engine.addShutdownHook([] { broportal::api::shutdownPortalAsync(); });
-    }
-
-    broclip::api::installClip();
-    if (installHooks) {
-        engine.addFramePump([] {
             broclip::api::tickClipAsync();
-            if (ev::microtasksPending()) ev::drainMicrotasks();
-        });
-        engine.addShutdownHook([] { broclip::api::shutdownClipAsync(); });
-    }
-
-    brompris::api::setSessionAccess(engine.displayMode() != bro::engine::DisplayMode::Headless);
-    brompris::api::installMpris();
-    if (installHooks) {
-        engine.addFramePump([] {
             brompris::api::tickMprisAsync();
-            if (ev::microtasksPending()) ev::drainMicrotasks();
-        });
-        engine.addShutdownHook([] { brompris::api::shutdownMprisAsync(); });
-    }
-
-    bropulse::api::installPulse();
-    if (installHooks) {
-        engine.addFramePump([] {
             bropulse::api::tickPulseAsync();
+            tickConfAsync();
             if (ev::microtasksPending()) ev::drainMicrotasks();
         });
-        engine.addShutdownHook([] { bropulse::api::shutdownPulseAsync(); });
+        engine.addShutdownHook([] {
+            broapps::api::shutdownAppsAsync();
+            brovfs::api::shutdownVfsAsync();
+            brothumb::api::shutdownThumbAsync();
+            brocred::api::shutdownCredAsync();
+            brosys::api::shutdownSysAsync();
+            broportal::api::shutdownPortalAsync();
+            broclip::api::shutdownClipAsync();
+            brompris::api::shutdownMprisAsync();
+            bropulse::api::shutdownPulseAsync();
+        });
     }
 
-    installConfHooks(engine);
     ev::runEntry(helm_conf_main);
     ev::runEntry(helm_decor_main);
     ev::runEntry(helm_keys_main);

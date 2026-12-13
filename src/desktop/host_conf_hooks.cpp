@@ -547,15 +547,15 @@ void installConfHooks(engine::Engine& engine) {
     static engine::Engine* s_installedEngine = nullptr;
     if (s_installedEngine != &engine) {
         s_installedEngine = &engine;
-        engine.addFramePump([] {
-            fireConfTicks();
-            if (ev::microtasksPending()) ev::drainMicrotasks();
-        });
         engine.addShutdownHook([] {
             confIo().close();
             tickCallbacks().clear();
         });
     }
+}
+
+void tickConfAsync() {
+    fireConfTicks();
 }
 
 void dropConfState(uint64_t compartmentId) {
