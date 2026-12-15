@@ -1,7 +1,11 @@
 #include "host_cred_internal.h"
 #include "brocred/biometrics.h"
 
+#include <atomic>
+#include <memory>
 #include <mutex>
+#include <string>
+#include <thread>
 #include <vector>
 
 namespace brocred::api {
@@ -10,65 +14,73 @@ namespace {
 
 struct PendingBioAuth {
     ev::Persistent promise;
-    std::atomic<bool> cancelled{false};
-    brocred::BiometricCapabilities caps;
+    std::shared_ptr<std::atomic<bool>> cancelled = std::make_shared<std::atomic<bool>>(false);
+    std::atomic<bool> done{false};
+    std::thread worker;
+    brocred::BiometricAuthResult result;
 };
 
 std::mutex g_bioMu;
 std::vector<std::shared_ptr<PendingBioAuth>> g_pendingBioAuth;
-std::vector<brocred::BiometricStatusEvent> g_queuedBioEvents;
 
 } // namespace
 
-void handleBiometricEvent(const brocred::BiometricStatusEvent& evItem) {
-    std::lock_guard lock(g_bioMu);
-    g_queuedBioEvents.push_back(evItem);
+void handleBiometricEvent(const brocred::BiometricStatusEvent& /*evItem*/) {
+    // Capability probe events no longer auto-settle startBiometricAuth();
+    // interactive verification settles directly from verify_biometric().
 }
 
 void drainBiometrics() {
-    std::vector<brocred::BiometricStatusEvent> events;
-    std::vector<std::shared_ptr<PendingBioAuth>> pending;
+    std::vector<std::shared_ptr<PendingBioAuth>> completed;
     {
         std::lock_guard lock(g_bioMu);
-        events.swap(g_queuedBioEvents);
-        pending = g_pendingBioAuth;
-        g_pendingBioAuth.clear();
+        std::vector<std::shared_ptr<PendingBioAuth>> stillPending;
+        for (auto& item : g_pendingBioAuth) {
+            if (item->done.load(std::memory_order_acquire)) {
+                completed.push_back(std::move(item));
+            } else {
+                stillPending.push_back(std::move(item));
+            }
+        }
+        g_pendingBioAuth = std::move(stillPending);
     }
 
-    if (pending.empty()) return;
-
-    for (auto& item : pending) {
-        if (item->cancelled.load()) {
-            ObjectBuilder res;
-            res.set("success", false);
-            res.set("method", "none");
-            res.set("cancelled", true);
-            res.set("error", "Biometric authentication cancelled");
-            ev::resolvePromise(item->promise.get(), res.get());
-        } else {
-            ObjectBuilder res;
-            auto availability = events.empty() ? item->caps.availability : events.back().availability;
-            res.set("success", false);
-            res.set("method", brocred::to_string(item->caps.primary_type));
-            res.set("availability", brocred::to_string(availability));
-            res.set("details", item->caps.details);
-            res.set("error", "Interactive biometric verification is not implemented");
-            ev::resolvePromise(item->promise.get(), res.get());
+    for (auto& item : completed) {
+        if (item->worker.joinable()) {
+            item->worker.join();
         }
+        ObjectBuilder res;
+        res.set("success", item->result.success);
+        res.set("method", brocred::to_string(item->result.method));
+        res.set("availability", brocred::to_string(item->result.availability));
+        res.set("status", item->result.status);
+        res.set("details", item->result.details);
+        if (item->result.cancelled) {
+            res.set("cancelled", true);
+        }
+        if (!item->result.error.empty()) {
+            res.set("error", item->result.error);
+        }
+        ev::resolvePromise(item->promise.get(), res.get());
     }
 }
 
 void shutdownBiometrics() {
     // Dropped, not settled: the page that asked is going, and its promises'
-    // reactions would run after its modules are unloaded.
+    // reactions would run after its modules are unloaded. Cancel and join
+    // active worker threads cleanly so no background thread outlives teardown.
     std::vector<std::shared_ptr<PendingBioAuth>> pending;
     {
         std::lock_guard lock(g_bioMu);
         pending.swap(g_pendingBioAuth);
-        g_queuedBioEvents.clear();
     }
     for (auto& item : pending) {
-        item->cancelled.store(true);
+        item->cancelled->store(true, std::memory_order_release);
+    }
+    for (auto& item : pending) {
+        if (item->worker.joinable()) {
+            item->worker.join();
+        }
     }
 }
 
@@ -95,47 +107,39 @@ void installBiometricsOnto(Value credObj) {
         return b.get();
     });
 
-    // bro.cred.startBiometricAuth() -> Promise<{ success: boolean, method: string }>
-    cred.def("startBiometricAuth", 0, [](Value, std::span<const Value>) -> Value {
+    // bro.cred.startBiometricAuth(reason?) -> Promise<{ success, method, availability, status, details, cancelled?, error? }>
+    cred.def("startBiometricAuth", 0, [](Value, std::span<const Value> args) -> Value {
         ev::Persistent promise(ev::createPromise());
 
-        brocred::BiometricCapabilities caps = brocred::get_biometric_capabilities();
+        std::string reason = "Authenticate";
+        if (!args.empty() && ev::isString(args[0])) {
+            std::string s = ev::toUtf8(args[0]);
+            if (!s.empty()) reason = std::move(s);
+        }
+
         auto item = std::make_shared<PendingBioAuth>();
         item->promise.set(promise.get());
-        item->caps = caps;
+
+        auto cancelFlag = item->cancelled;
+        item->worker = std::thread([item, cancelFlag, reason = std::move(reason)]() {
+            item->result = brocred::verify_biometric(reason, cancelFlag.get());
+            item->done.store(true, std::memory_order_release);
+        });
 
         {
             std::lock_guard lock(g_bioMu);
-            g_pendingBioAuth.push_back(item);
+            g_pendingBioAuth.push_back(std::move(item));
         }
-
-        // Trigger async check on native event queue
-        brocred::check_biometrics_async(credEventQueue());
 
         return promise.get();
     });
 
     // bro.cred.cancelBiometricAuth() -> void
     cred.def("cancelBiometricAuth", 0, [](Value, std::span<const Value>) -> Value {
-        std::vector<std::shared_ptr<PendingBioAuth>> toCancel;
-        {
-            std::lock_guard lock(g_bioMu);
-            for (auto& item : g_pendingBioAuth) {
-                item->cancelled.store(true);
-                toCancel.push_back(item);
-            }
-            g_pendingBioAuth.clear();
+        std::lock_guard lock(g_bioMu);
+        for (auto& item : g_pendingBioAuth) {
+            item->cancelled->store(true, std::memory_order_release);
         }
-
-        for (auto& item : toCancel) {
-            ObjectBuilder res;
-            res.set("success", false);
-            res.set("method", "none");
-            res.set("cancelled", true);
-            res.set("error", "Biometric authentication cancelled");
-            ev::resolvePromise(item->promise.get(), res.get());
-        }
-
         return ev::undefined();
     });
 }

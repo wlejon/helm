@@ -78,4 +78,69 @@ BiometricCapabilities get_biometric_capabilities() {
 #endif
 }
 
+BiometricAuthResult verify_biometric(const std::string& /*reason*/,
+                                     const std::atomic<bool>* cancel_flag,
+                                     int timeout_ms) {
+    BiometricAuthResult res;
+    res.method = BiometricType::None;
+    res.availability = BiometricAvailability::NotAvailable;
+
+#if !defined(BROCRED_HAVE_SDBUS)
+    res.availability = BiometricAvailability::Unknown;
+    res.status = "unavailable";
+    res.error = std::string("Cannot run fprintd verification: ") + linux_dbus::kNoSdBus;
+    return res;
+#else
+    if (cancel_flag && cancel_flag->load(std::memory_order_acquire)) {
+        res.cancelled = true;
+        res.status = "cancelled";
+        res.error = "Biometric authentication cancelled";
+        return res;
+    }
+
+    auto bus = linux_dbus::BusConnection::open(linux_dbus::BusType::System);
+    if (!bus || !bus->valid()) {
+        res.status = "bus-unavailable";
+        res.error = "System D-Bus unavailable for fprintd";
+        return res;
+    }
+
+    std::vector<std::string> devices;
+    std::string err;
+    if (!bus->fprint_get_devices(devices, &err) || devices.empty()) {
+        res.status = "no-device";
+        res.error = devices.empty() ? "No fingerprint devices found by fprintd" : err;
+        return res;
+    }
+
+    res.method = BiometricType::Fingerprint;
+    std::string user = get_current_user();
+    if (user.empty()) {
+        res.availability = BiometricAvailability::NotConfigured;
+        res.status = "no-user";
+        res.error = "Unable to determine current username for fprintd";
+        return res;
+    }
+
+    std::vector<std::string> enrolled;
+    if (!bus->fprint_list_enrolled_fingers(devices[0], user, enrolled, &err) || enrolled.empty()) {
+        res.availability = BiometricAvailability::NotConfigured;
+        res.status = "not-enrolled";
+        res.error = enrolled.empty()
+                        ? ("No enrolled fingerprints for user " + user)
+                        : ("Unable to query enrolled fingerprints: " + err);
+        return res;
+    }
+
+    res.availability = BiometricAvailability::Available;
+    auto outcome = bus->fprint_verify_interactive(devices[0], user, cancel_flag, timeout_ms);
+    res.success = outcome.matched;
+    res.cancelled = outcome.cancelled;
+    res.status = outcome.status;
+    res.error = outcome.error;
+    res.details = outcome.matched ? "Fingerprint verified via fprintd" : outcome.error;
+    return res;
+#endif
+}
+
 }  // namespace brocred

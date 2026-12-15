@@ -110,4 +110,76 @@ BiometricCapabilities get_biometric_capabilities() {
     return caps;
 }
 
+BiometricAuthResult verify_biometric(const std::string& reason,
+                                     const std::atomic<bool>* cancel_flag,
+                                     int /*timeout_ms*/) {
+    BiometricAuthResult res;
+    BiometricCapabilities caps = get_biometric_capabilities();
+    res.method = caps.primary_type;
+    res.availability = caps.availability;
+    res.details = caps.details;
+
+    if (cancel_flag && cancel_flag->load(std::memory_order_acquire)) {
+        res.cancelled = true;
+        res.status = "cancelled";
+        res.error = "Biometric authentication cancelled";
+        return res;
+    }
+    if (caps.availability != BiometricAvailability::Available) {
+        res.status = "unavailable";
+        res.error = caps.details.empty() ? "Windows Hello is not available" : caps.details;
+        return res;
+    }
+
+    try {
+        winrt::init_apartment(winrt::apartment_type::multi_threaded);
+        using namespace winrt::Windows::Security::Credentials::UI;
+        winrt::hstring msg = winrt::to_hstring(reason.empty() ? "Authenticate" : reason);
+        auto result = UserConsentVerifier::RequestVerificationAsync(msg).get();
+        switch (result) {
+            case UserConsentVerificationResult::Verified:
+                res.success = true;
+                res.status = "verified";
+                res.details = "Verified via Windows Hello";
+                break;
+            case UserConsentVerificationResult::Canceled:
+                res.cancelled = true;
+                res.status = "cancelled";
+                res.error = "Windows Hello verification cancelled";
+                break;
+            case UserConsentVerificationResult::DeviceNotPresent:
+                res.availability = BiometricAvailability::NotAvailable;
+                res.status = "no-device";
+                res.error = "No biometric device present";
+                break;
+            case UserConsentVerificationResult::NotConfiguredForUser:
+                res.availability = BiometricAvailability::NotConfigured;
+                res.status = "not-configured";
+                res.error = "Windows Hello is not configured for current user";
+                break;
+            case UserConsentVerificationResult::DisabledByPolicy:
+                res.availability = BiometricAvailability::DisabledByPolicy;
+                res.status = "disabled-by-policy";
+                res.error = "Windows Hello is disabled by policy";
+                break;
+            case UserConsentVerificationResult::DeviceBusy:
+                res.status = "device-busy";
+                res.error = "Biometric device is busy";
+                break;
+            case UserConsentVerificationResult::RetriesExhausted:
+                res.status = "retries-exhausted";
+                res.error = "Biometric verification retries exhausted";
+                break;
+            default:
+                res.status = "failed";
+                res.error = "Windows Hello verification failed";
+                break;
+        }
+    } catch (...) {
+        res.status = "error";
+        res.error = "Windows Hello verification threw an exception";
+    }
+    return res;
+}
+
 }  // namespace brocred

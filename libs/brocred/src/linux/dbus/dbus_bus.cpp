@@ -1,5 +1,7 @@
 #include "linux/dbus/dbus_bus.h"
 
+#include <algorithm>
+#include <cerrno>
 #include <cstdlib>
 #include <cstring>
 #include <unistd.h>
@@ -433,6 +435,214 @@ bool BusConnection::fprint_list_enrolled_fingers(const std::string& device_path,
     }
 
     return true;
+}
+
+bool BusConnection::fprint_claim(const std::string& device_path,
+                                 const std::string& username,
+                                 std::string* error) {
+    if (!bus_.is_valid()) return false;
+    brodbus::Message m = bus_.new_method_call(
+        "net.reactivated.Fprint",
+        device_path,
+        "net.reactivated.Fprint.Device",
+        "Claim");
+    if (!m) return false;
+    m.append_string(username);
+    brodbus::Error err;
+    brodbus::Message reply = bus_.call(m, 0, &err);
+    if (!reply) {
+        record_error(err, "fprint Claim failed", error);
+        return false;
+    }
+    return true;
+}
+
+bool BusConnection::fprint_release(const std::string& device_path, std::string* error) {
+    if (!bus_.is_valid()) return false;
+    brodbus::Message m = bus_.new_method_call(
+        "net.reactivated.Fprint",
+        device_path,
+        "net.reactivated.Fprint.Device",
+        "Release");
+    if (!m) return false;
+    brodbus::Error err;
+    brodbus::Message reply = bus_.call(m, 0, &err);
+    if (!reply) {
+        record_error(err, "fprint Release failed", error);
+        return false;
+    }
+    return true;
+}
+
+bool BusConnection::fprint_verify_start(const std::string& device_path,
+                                        const std::string& finger_name,
+                                        std::string* error) {
+    if (!bus_.is_valid()) return false;
+    brodbus::Message m = bus_.new_method_call(
+        "net.reactivated.Fprint",
+        device_path,
+        "net.reactivated.Fprint.Device",
+        "VerifyStart");
+    if (!m) return false;
+    m.append_string(finger_name);
+    brodbus::Error err;
+    brodbus::Message reply = bus_.call(m, 0, &err);
+    if (!reply) {
+        record_error(err, "fprint VerifyStart failed", error);
+        return false;
+    }
+    return true;
+}
+
+bool BusConnection::fprint_verify_stop(const std::string& device_path, std::string* error) {
+    if (!bus_.is_valid()) return false;
+    brodbus::Message m = bus_.new_method_call(
+        "net.reactivated.Fprint",
+        device_path,
+        "net.reactivated.Fprint.Device",
+        "VerifyStop");
+    if (!m) return false;
+    brodbus::Error err;
+    brodbus::Message reply = bus_.call(m, 0, &err);
+    if (!reply) {
+        record_error(err, "fprint VerifyStop failed", error);
+        return false;
+    }
+    return true;
+}
+
+BusConnection::FprintVerifyOutcome BusConnection::fprint_verify_interactive(
+    const std::string& device_path,
+    const std::string& username,
+    const std::atomic<bool>* cancel_flag,
+    int timeout_ms) {
+    FprintVerifyOutcome out;
+    if (!bus_.is_valid()) {
+        out.status = "bus-unavailable";
+        out.error = "System D-Bus connection is invalid";
+        return out;
+    }
+    if (cancel_flag && cancel_flag->load(std::memory_order_acquire)) {
+        out.cancelled = true;
+        out.status = "cancelled";
+        out.error = "Biometric authentication cancelled";
+        return out;
+    }
+
+    std::string err;
+    if (!fprint_claim(device_path, username, &err)) {
+        out.status = "claim-failed";
+        out.error = err.empty() ? "Failed to claim fingerprint device" : err;
+        return out;
+    }
+
+    bool verify_started = false;
+    sd_bus_slot* match_slot = nullptr;
+
+    struct Cleanup {
+        BusConnection* self;
+        const std::string& dev;
+        bool& started;
+        sd_bus_slot*& slot;
+        ~Cleanup() {
+            if (started) {
+                self->fprint_verify_stop(dev, nullptr);
+            }
+            if (slot) {
+                sd_bus_slot_unref(slot);
+                slot = nullptr;
+            }
+            self->fprint_release(dev, nullptr);
+        }
+    } cleanup{this, device_path, verify_started, match_slot};
+
+    struct SignalState {
+        bool finished = false;
+        std::string status;
+    } state;
+
+    auto on_verify_status = [](sd_bus_message* m, void* userdata, sd_bus_error*) -> int {
+        auto* st = static_cast<SignalState*>(userdata);
+        const char* result = nullptr;
+        int done = 0;
+        if (sd_bus_message_read(m, "sb", &result, &done) >= 0) {
+            st->status = result ? result : "";
+            if (done != 0 || st->status == "verify-match" || st->status == "verify-no-match" ||
+                st->status == "verify-disconnected" || st->status == "verify-unknown-error") {
+                st->finished = true;
+            }
+        }
+        return 0;
+    };
+
+    int mr = sd_bus_match_signal(
+        bus_.raw(),
+        &match_slot,
+        "net.reactivated.Fprint",
+        device_path.c_str(),
+        "net.reactivated.Fprint.Device",
+        "VerifyStatus",
+        on_verify_status,
+        &state);
+    if (mr < 0) {
+        out.status = "signal-subscribe-failed";
+        out.error = "Failed to subscribe to fprintd VerifyStatus signal";
+        return out;
+    }
+
+    if (!fprint_verify_start(device_path, "any", &err)) {
+        out.status = "verify-start-failed";
+        out.error = err.empty() ? "Failed to start fingerprint verification" : err;
+        return out;
+    }
+    verify_started = true;
+
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds(timeout_ms > 0 ? timeout_ms : 30000);
+
+    while (!state.finished) {
+        if (cancel_flag && cancel_flag->load(std::memory_order_acquire)) {
+            out.cancelled = true;
+            out.status = "cancelled";
+            out.error = "Biometric authentication cancelled";
+            return out;
+        }
+
+        int pr = sd_bus_process(bus_.raw(), nullptr);
+        if (pr < 0) {
+            out.status = "bus-error";
+            out.error = "D-Bus error while waiting for fingerprint verification";
+            return out;
+        }
+        if (state.finished) break;
+        if (pr > 0) continue;
+
+        auto now = std::chrono::steady_clock::now();
+        if (now >= deadline) {
+            out.timed_out = true;
+            out.status = "timeout";
+            out.error = "Fingerprint verification timed out";
+            return out;
+        }
+
+        auto remaining_us = std::chrono::duration_cast<std::chrono::microseconds>(deadline - now).count();
+        uint64_t wait_us = static_cast<uint64_t>(std::min<int64_t>(remaining_us, 50000));
+        int wr = sd_bus_wait(bus_.raw(), wait_us);
+        if (wr < 0 && wr != -EINTR) {
+            out.status = "bus-error";
+            out.error = "D-Bus wait error during fingerprint verification";
+            return out;
+        }
+    }
+
+    out.status = state.status;
+    out.matched = (state.status == "verify-match");
+    if (!out.matched) {
+        out.error = state.status.empty()
+                        ? "Fingerprint verification failed"
+                        : ("Fingerprint verification failed: " + state.status);
+    }
+    return out;
 }
 
 }  // namespace brocred::linux_dbus

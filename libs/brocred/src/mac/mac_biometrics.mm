@@ -3,6 +3,8 @@
 #import <Foundation/Foundation.h>
 #import <LocalAuthentication/LocalAuthentication.h>
 
+#include <chrono>
+
 namespace brocred {
 
 BiometricCapabilities get_biometric_capabilities() {
@@ -52,6 +54,77 @@ BiometricCapabilities get_biometric_capabilities() {
     }
 
     return caps;
+}
+
+BiometricAuthResult verify_biometric(const std::string& reason,
+                                     const std::atomic<bool>* cancel_flag,
+                                     int timeout_ms) {
+    BiometricAuthResult res;
+    BiometricCapabilities caps = get_biometric_capabilities();
+    res.method = caps.primary_type;
+    res.availability = caps.availability;
+    res.details = caps.details;
+
+    if (cancel_flag && cancel_flag->load(std::memory_order_acquire)) {
+        res.cancelled = true;
+        res.status = "cancelled";
+        res.error = "Biometric authentication cancelled";
+        return res;
+    }
+    if (caps.availability != BiometricAvailability::Available) {
+        res.status = "unavailable";
+        res.error = caps.details.empty() ? "Biometrics are not available" : caps.details;
+        return res;
+    }
+
+    @autoreleasepool {
+        LAContext* ctx = [[LAContext alloc] init];
+        NSString* nsReason = [NSString stringWithUTF8String:(reason.empty() ? "Authenticate" : reason.c_str())];
+        dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+        __block BOOL evalOk = NO;
+        __block BOOL evalCancelled = NO;
+        __block std::string evalError;
+
+        [ctx evaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics
+            localizedReason:nsReason
+                      reply:^(BOOL success, NSError* error) {
+                          evalOk = success;
+                          if (!success && error) {
+                              if (error.code == LAErrorUserCancel || error.code == LAErrorSystemCancel ||
+                                  error.code == LAErrorAppCancel) {
+                                  evalCancelled = YES;
+                              }
+                              if (error.localizedDescription) {
+                                  evalError = [error.localizedDescription UTF8String];
+                              }
+                          }
+                          dispatch_semaphore_signal(sem);
+                      }];
+
+        const auto deadline = std::chrono::steady_clock::now() +
+                              std::chrono::milliseconds(timeout_ms > 0 ? timeout_ms : 30000);
+        while (true) {
+            if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC)) == 0) {
+                break;
+            }
+            if ((cancel_flag && cancel_flag->load(std::memory_order_acquire)) ||
+                std::chrono::steady_clock::now() >= deadline) {
+                [ctx invalidate];
+                evalCancelled = (cancel_flag && cancel_flag->load(std::memory_order_acquire));
+                evalError = evalCancelled ? "Biometric authentication cancelled"
+                                          : "Biometric authentication timed out";
+                dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 1000 * NSEC_PER_MSEC));
+                break;
+            }
+        }
+
+        res.success = (evalOk == YES);
+        res.cancelled = (evalCancelled == YES);
+        res.status = res.success ? "verified" : (res.cancelled ? "cancelled" : "failed");
+        res.error = res.success ? "" : (evalError.empty() ? "Biometric authentication failed" : evalError);
+        res.details = res.success ? "Verified via LocalAuthentication" : res.error;
+    }
+    return res;
 }
 
 }  // namespace brocred

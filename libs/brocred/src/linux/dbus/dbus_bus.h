@@ -4,6 +4,7 @@
 #include "brodbus/bus.h"
 #include "brodbus/error.h"
 
+#include <atomic>
 #include <chrono>
 #include <map>
 #include <memory>
@@ -71,6 +72,28 @@ public:
                                       const std::string& username,
                                       std::vector<std::string>& out_fingers,
                                       std::string* error = nullptr);
+    bool fprint_claim(const std::string& device_path,
+                      const std::string& username,
+                      std::string* error = nullptr);
+    bool fprint_release(const std::string& device_path, std::string* error = nullptr);
+    bool fprint_verify_start(const std::string& device_path,
+                             const std::string& finger_name = "any",
+                             std::string* error = nullptr);
+    bool fprint_verify_stop(const std::string& device_path, std::string* error = nullptr);
+
+    struct FprintVerifyOutcome {
+        bool matched = false;
+        bool cancelled = false;
+        bool timed_out = false;
+        std::string status;
+        std::string error;
+    };
+
+    // Runs Claim -> VerifyStart -> wait for VerifyStatus(done=true) -> VerifyStop -> Release.
+    FprintVerifyOutcome fprint_verify_interactive(const std::string& device_path,
+                                                  const std::string& username,
+                                                  const std::atomic<bool>* cancel_flag = nullptr,
+                                                  int timeout_ms = 30000);
 
 private:
     brodbus::Bus bus_;
