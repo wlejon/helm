@@ -16,7 +16,7 @@ Guidance for agents working in **helm**: the standalone desktop environment shel
 | `scripts/` | OS/VM provisioning helpers (`setup-helm-arch.sh`, `setup-helm-user.ps1`, `create-arch-vm.ps1`) |
 
 - **Permissions boundary:** `src/main.cpp` grants the shell UI (`ui/`) full host capabilities (`shell`, `compositor`, `seat`, `cred`, `portal`, `permissions`, etc.). Apps launched via `helm <app>` receive none of these; they run sandboxed under their own `bro.json` grants and prompt through `ui/js/permission_prompt.js`.
-- **Desktop APIs:** `bro.{apps,vfs,thumb,cred,sys,portal,clip,mpris,pulse,conf,keys,decor,ime}` live in this repo (`libs/` and `src/desktop/js/`), not in `../bro`.
+- **Desktop APIs:** `bro.{apps,vfs,thumb,cred,sys,portal,clip,mpris,pulse,conf,keys,decor,ime}` live in this repo (`libs/` and `src/desktop/js/`), not in `../bro`. Keep `libs/<lib>/{src,include}` in sync with standalone sibling `../<lib>` repos using `scripts/sync-desktop-libs.sh --check` (also enforced by CTest `desktop-libs-sync-check` when sibling checkouts are present).
 
 ## Building
 

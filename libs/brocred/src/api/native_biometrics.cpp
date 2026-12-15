@@ -59,12 +59,17 @@ void drainBiometrics() {
 }
 
 void shutdownBiometrics() {
-    // Dropped, not settled: the page that asked is going (a reload, the exit),
-    // and its promises' reactions would run after its modules are unloaded.
+    // Dropped, not settled: the page that asked is going, and its promises'
+    // reactions would run after its modules are unloaded.
     std::vector<std::shared_ptr<PendingBioAuth>> pending;
-    std::lock_guard lock(g_bioMu);
-    pending.swap(g_pendingBioAuth);
-    g_queuedBioEvents.clear();
+    {
+        std::lock_guard lock(g_bioMu);
+        pending.swap(g_pendingBioAuth);
+        g_queuedBioEvents.clear();
+    }
+    for (auto& item : pending) {
+        item->cancelled.store(true);
+    }
 }
 
 void installBiometricsOnto(Value credObj) {

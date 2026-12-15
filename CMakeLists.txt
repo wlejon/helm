@@ -261,3 +261,9 @@ elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../bronze/build/src/cli/bronze")
              COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/../bronze/build/src/cli/bronze" check
                      "${CMAKE_CURRENT_SOURCE_DIR}/ui/js/shell.js")
 endif()
+
+if(UNIX AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sync-desktop-libs.sh")
+    add_test(NAME desktop-libs-sync-check
+             COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sync-desktop-libs.sh" --check --skip-if-missing)
+    set_tests_properties(desktop-libs-sync-check PROPERTIES SKIP_RETURN_CODE 77)
+endif()
