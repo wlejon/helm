@@ -34,7 +34,10 @@
 
 /* A focused fullscreen window or the lock screen hides the bar. */
 body.app-fullscreen .bar,
-body.screen-locked .bar {
+body.screen-locked .bar,
+body.screen-locked #toast-stack,
+body.screen-locked #permission-prompt,
+body.screen-locked #settings-app {
   visibility: hidden;
 }
 

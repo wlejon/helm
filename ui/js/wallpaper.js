@@ -84,7 +84,8 @@ export class Wallpaper {
     if (preset) {
       this.el.style.backgroundImage = preset.css.join(', ');
     } else if (typeof value === 'string' && value.startsWith('/')) {
-      this.el.style.backgroundImage = `url("${value}")`;
+      const safe = value.replace(/["\\\r\n]/g, '\\$&');
+      this.el.style.backgroundImage = `url("${safe}")`;
     } else {
       this.el.style.backgroundImage = WALLPAPERS.aurora.css.join(', ');
     }

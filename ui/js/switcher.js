@@ -96,7 +96,7 @@ export class Switcher {
   }
 
   onKeyDown(e) {
-    if (this.shell.lock.isLocked) return;
+    if (this.shell.lock.isLocked || (this.shell.prompts && this.shell.prompts.isOpen)) return;
     if (e.key === 'Tab' && (e.altKey || e.metaKey)) {
       e.preventDefault();
       e.stopPropagation();

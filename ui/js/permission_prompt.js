@@ -89,13 +89,18 @@ export class PermissionPrompts {
   answer(value) {
     const req = this.shown;
     if (!req) return;
-    attempt('permission respond', () => req.respond(value));
-    this.queue.shift();
+    const idx = this.queue.findIndex((r) => r.id === req.id);
+    if (idx >= 0) this.queue.splice(idx, 1);
     this.shown = null;
+    attempt('permission respond', () => req.respond(value));
     this.showNext();
   }
 
   showNext() {
+    if (this.shell && this.shell.lock && this.shell.lock.isLocked) {
+      this.close();
+      return;
+    }
     const req = this.queue[0] || null;
     if (!req) {
       this.close();
@@ -183,6 +188,7 @@ export class PermissionPrompts {
       if (b) b.click();
     } else {
       e.preventDefault();
+      e.stopPropagation();
     }
   }
 

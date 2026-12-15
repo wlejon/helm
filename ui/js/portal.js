@@ -356,7 +356,7 @@ export class PortalController {
     reg('onPickColor', (req) => this.handlePickColor(req));
     reg('onFileChooser', (req) => this.handleFileChooser(req));
     reg('onOpenUri', (req) => this.handleOpenUri(req));
-    reg('onOpenFile', (req) => this.handleOpenUri(req));
+    reg('onOpenFile', (req) => this.handleOpenFile(req));
     reg('onInhibit', (ev) => this.handleInhibit(ev));
     reg('onBindShortcuts', (req) => this.handleBindShortcuts(req));
     reg('onListShortcuts', (req) => this.handleListShortcuts(req));
@@ -365,18 +365,27 @@ export class PortalController {
 
   // -- Screenshot & PickColor ---------------------------------------------------
 
+  isScreenLocked() {
+    return !!(this.shell && this.shell.lock && this.shell.lock.isLocked);
+  }
+
   screenshotOutputPath() {
     const p = pathMod();
     const o = osMod();
     const f = fs();
     const envDir = (typeof process !== 'undefined' && process.env && (process.env.HELM_CONFIG_DIR || process.env.XDG_RUNTIME_DIR)) || '';
-    const baseDir = envDir || (o ? o.tmpdir() : '/tmp');
-    if (f && baseDir) attempt('mkdir screenshot dir', () => f.mkdirSync(baseDir, { recursive: true }));
-    const fileName = `helm-screenshot-${Date.now()}.png`;
+    const rootDir = envDir || (o ? o.tmpdir() : '/tmp');
+    const baseDir = p ? p.join(rootDir, 'helm-screenshots') : `${rootDir}/helm-screenshots`;
+    if (f && baseDir) attempt('mkdir screenshot dir', () => f.mkdirSync(baseDir, { recursive: true, mode: 0o700 }));
+    const nonce = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const fileName = `helm-screenshot-${nonce}.png`;
     return p ? p.join(baseDir, fileName) : `${baseDir}/${fileName}`;
   }
 
   async handleScreenshot(req) {
+    if (this.isScreenLocked()) return this.finishScreenshot(req, { cancelled: true });
     if (typeof this.screenshotHandler === 'function') {
       const custom = await this.screenshotHandler(req);
       return this.finishScreenshot(req, custom);
@@ -444,6 +453,12 @@ export class PortalController {
   }
 
   async handlePickColor(req) {
+    if (this.isScreenLocked()) {
+      const res = { cancelled: true };
+      if (req && typeof req.cancel === 'function') req.cancel();
+      else if (req && typeof req.respond === 'function') req.respond(res);
+      return res;
+    }
     if (typeof this.pickColorHandler === 'function') {
       const custom = await this.pickColorHandler(req);
       if (req && typeof req.respond === 'function' && custom) req.respond(custom);
@@ -458,6 +473,12 @@ export class PortalController {
   // -- FileChooser --------------------------------------------------------------
 
   async handleFileChooser(req) {
+    if (this.isScreenLocked()) {
+      const res = { cancelled: true };
+      if (req && typeof req.cancel === 'function') req.cancel();
+      else if (req && typeof req.respond === 'function') req.respond(res);
+      return res;
+    }
     if (typeof this.fileChooserHandler === 'function') {
       const custom = await this.fileChooserHandler(req);
       if (req) {
@@ -466,19 +487,8 @@ export class PortalController {
       }
       return custom;
     }
-    const opts = (req && req.options) || {};
-    const file = opts.currentFile || opts.current_file || '';
-    const folder = opts.currentFolder || opts.current_folder || '';
-    if (file) {
-      const res = { uris: [toFileUri(file)] };
-      if (req && typeof req.respond === 'function') req.respond(res);
-      return res;
-    }
-    if (opts.directory && folder) {
-      const res = { uris: [toFileUri(folder)] };
-      if (req && typeof req.respond === 'function') req.respond(res);
-      return res;
-    }
+    // Never auto-approve caller-supplied currentFile/currentFolder paths without
+    // an interactive user picker; cancel cleanly when no picker handler is attached.
     const res = { cancelled: true };
     if (req && typeof req.cancel === 'function') req.cancel();
     else if (req && typeof req.respond === 'function') req.respond(res);
@@ -487,12 +497,13 @@ export class PortalController {
 
   // -- OpenURI / OpenFile -------------------------------------------------------
 
-  resolveOpenTarget(req) {
+  resolveOpenTarget(req, { fileOnly = false } = {}) {
     if (!req) return '';
-    if (typeof req === 'string') return req;
-    if (req.uri && typeof req.uri === 'string') return req.uri;
-    if (req.path && typeof req.path === 'string') return req.path;
-    if (req.file && typeof req.file === 'string') return req.file;
+    if (!fileOnly) {
+      if (typeof req === 'string') return req;
+      if (req.uri && typeof req.uri === 'string') return req.uri;
+      return '';
+    }
     if (typeof req.fd === 'number' && req.fd >= 0) {
       const f = fs();
       const fdPath = `/proc/self/fd/${req.fd}`;
@@ -506,7 +517,55 @@ export class PortalController {
   }
 
   async handleOpenUri(req) {
-    const target = this.resolveOpenTarget(req);
+    if (this.isScreenLocked()) {
+      const res = { cancelled: true, success: false };
+      if (req && typeof req.cancel === 'function') req.cancel();
+      else if (req && typeof req.respond === 'function') req.respond(res);
+      return res;
+    }
+    const target = this.resolveOpenTarget(req, { fileOnly: false });
+    const schemeMatch = /^([a-z][a-z0-9+.-]*):/i.exec(target);
+    const scheme = schemeMatch ? schemeMatch[1].toLowerCase() : '';
+    const allowedSchemes = new Set(['http', 'https', 'mailto']);
+    if (!target || !allowedSchemes.has(scheme)) {
+      const res = { cancelled: true, success: false };
+      if (req && typeof req.cancel === 'function') req.cancel();
+      else if (req && typeof req.respond === 'function') req.respond(res);
+      return res;
+    }
+
+    this.lastOpenedUri = target;
+    try {
+      if (typeof this.openUriHandler === 'function') {
+        const custom = await this.openUriHandler(req, target);
+        const res = typeof custom === 'object' && custom !== null ? custom : { success: !!custom };
+        if (req) {
+          if (res.cancelled && typeof req.cancel === 'function') req.cancel();
+          else if (typeof req.respond === 'function') req.respond(res);
+        }
+        return res;
+      }
+
+      const ok = await this.openTarget(target, { isFile: false });
+      const res = { success: !!ok };
+      if (req && typeof req.respond === 'function') req.respond(res);
+      return res;
+    } catch (_) {
+      const res = { cancelled: true, success: false };
+      if (req && typeof req.cancel === 'function') req.cancel();
+      else if (req && typeof req.respond === 'function') req.respond(res);
+      return res;
+    }
+  }
+
+  async handleOpenFile(req) {
+    if (this.isScreenLocked()) {
+      const res = { cancelled: true, success: false };
+      if (req && typeof req.cancel === 'function') req.cancel();
+      else if (req && typeof req.respond === 'function') req.respond(res);
+      return res;
+    }
+    const target = this.resolveOpenTarget(req, { fileOnly: true });
     if (!target) {
       const res = { cancelled: true, success: false };
       if (req && typeof req.cancel === 'function') req.cancel();
@@ -515,50 +574,57 @@ export class PortalController {
     }
 
     this.lastOpenedUri = target;
-    if (typeof this.openUriHandler === 'function') {
-      const custom = await this.openUriHandler(req, target);
-      const res = typeof custom === 'object' && custom !== null ? custom : { success: !!custom };
-      if (req) {
-        if (res.cancelled && typeof req.cancel === 'function') req.cancel();
-        else if (typeof req.respond === 'function') req.respond(res);
+    try {
+      if (typeof this.openUriHandler === 'function') {
+        const custom = await this.openUriHandler(req, target);
+        const res = typeof custom === 'object' && custom !== null ? custom : { success: !!custom };
+        if (req) {
+          if (res.cancelled && typeof req.cancel === 'function') req.cancel();
+          else if (typeof req.respond === 'function') req.respond(res);
+        }
+        return res;
       }
+
+      const ok = await this.openTarget(target, { isFile: true });
+      const res = { success: !!ok };
+      if (req && typeof req.respond === 'function') req.respond(res);
+      return res;
+    } catch (_) {
+      const res = { cancelled: true, success: false };
+      if (req && typeof req.cancel === 'function') req.cancel();
+      else if (req && typeof req.respond === 'function') req.respond(res);
       return res;
     }
-
-    const ok = await this.openTarget(target, req);
-    const res = { success: !!ok };
-    if (req && typeof req.respond === 'function') req.respond(res);
-    return res;
   }
 
-  async openTarget(target) {
+  async openTarget(target, { isFile = false } = {}) {
     if (!target) return false;
-    const app = typeof bro !== 'undefined' && bro ? bro.app : null;
-    if (app && typeof app.open === 'function') {
-      const opened = await attempt('bro.app.open', () => app.open(target), false);
-      if (opened) return true;
-    }
-
     const apps = api('apps');
-    if (apps) {
-      const isFile = target.startsWith('/') || target.startsWith('file://');
-      const filePath = isFile ? fromFileUri(target) : '';
-      let mime = '';
-      if (!isFile) {
-        const schemeMatch = /^([a-z][a-z0-9+.-]*):/i.exec(target);
-        if (schemeMatch) mime = `x-scheme-handler/${schemeMatch[1].toLowerCase()}`;
-      } else {
-        const vfs = api('vfs');
-        const f = fs();
-        const isDir = !!(f && attempt('statSync', () => f.statSync(filePath).isDirectory(), false));
-        mime = isDir ? 'inode/directory' : (vfs && typeof vfs.getMime === 'function' ? attempt('vfs.getMime', () => vfs.getMime(filePath), '') : '');
-      }
-      if (mime && typeof apps.getDefaultApp === 'function') {
-        const def = attempt(`apps.getDefaultApp ${mime}`, () => apps.getDefaultApp(mime), null);
-        if (def && def.id && typeof apps.launch === 'function') {
-          attempt(`apps.launch ${def.id}`, () => apps.launch(def.id, { files: [filePath || target] }));
-          return true;
-        }
+    if (!apps) return false;
+    const filePath = isFile ? fromFileUri(target) : '';
+    let mime = '';
+    if (!isFile) {
+      const schemeMatch = /^([a-z][a-z0-9+.-]*):/i.exec(target);
+      if (schemeMatch) mime = `x-scheme-handler/${schemeMatch[1].toLowerCase()}`;
+    } else {
+      const vfs = api('vfs');
+      const f = fs();
+      const isDir = !!(f && attempt('statSync', () => f.statSync(filePath).isDirectory(), false));
+      mime = isDir ? 'inode/directory' : (vfs && typeof vfs.getMime === 'function' ? attempt('vfs.getMime', () => vfs.getMime(filePath), '') : '');
+      const blockedMimes = new Set([
+        'application/x-desktop',
+        'application/x-executable',
+        'application/x-pie-executable',
+        'application/x-sharedlib',
+        'application/x-shellscript',
+      ]);
+      if (blockedMimes.has(mime) || /\.desktop$/i.test(filePath)) return false;
+    }
+    if (mime && typeof apps.getDefaultApp === 'function') {
+      const def = attempt(`apps.getDefaultApp ${mime}`, () => apps.getDefaultApp(mime), null);
+      if (def && def.id && typeof apps.launch === 'function') {
+        attempt(`apps.launch ${def.id}`, () => apps.launch(def.id, { files: [filePath || target] }));
+        return true;
       }
     }
     return false;
@@ -592,6 +658,15 @@ export class PortalController {
     const type = types.join(':');
     const appId = ev.appId || ev.app_id || 'Application';
     const reason = ev.reason || `${appId} portal inhibition`;
+
+    const prev = this.inhibitions.get(handle);
+    if (prev && prev.seatId) {
+      const prevSeat = api('seat');
+      if (prevSeat && typeof prevSeat.uninhibit === 'function') {
+        attempt('seat.uninhibit', () => prevSeat.uninhibit(prev.seatId));
+      }
+      this.inhibitions.delete(handle);
+    }
 
     let seatId = 0;
     const seat = api('seat');
@@ -650,6 +725,7 @@ export class PortalController {
   }
 
   handleConfigureShortcuts() {
+    if (this.isScreenLocked()) return;
     if (this.shell && typeof this.shell.openSettings === 'function') {
       this.shell.openSettings('keyboard');
     }

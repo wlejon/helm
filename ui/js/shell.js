@@ -299,7 +299,7 @@ export class Shell {
     for (const { entry, chord, accel } of nativeChords(ownsKeyboard)) {
       const options = entry.grab ? { grab: true } : undefined;
       const id = attempt(`registerGlobalHotkey ${accel}`, () => win.registerGlobalHotkey(accel, () => {
-        if (!this.lock.isLocked) entry.run(this, chord);
+        if (!this.lock.isLocked && !(this.prompts && this.prompts.isOpen)) entry.run(this, chord);
       }, options));
       if (!id) continue;
       this.nativeHotkeys.push(id);

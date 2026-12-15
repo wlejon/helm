@@ -15,6 +15,24 @@ export class LockController {
     this.busy = false;
     this.requestedAt = 0;
     this.stopClock = null;
+    this.onKeyCapture = (e) => {
+      if (!this.isLocked) return;
+      const inLock = this.el && e.target && this.el.contains(e.target);
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        e.stopPropagation();
+        const focusables = [this.input, this.submitBtn].filter(Boolean);
+        const idx = focusables.indexOf(document.activeElement);
+        const next = idx < 0 ? 0 : (idx + (e.shiftKey ? focusables.length - 1 : 1)) % focusables.length;
+        if (focusables[next]) focusables[next].focus();
+        return;
+      }
+      if (!inLock) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (this.input) this.input.focus();
+      }
+    };
   }
 
   get username() {
@@ -82,6 +100,10 @@ export class LockController {
     this.isLocked = true;
     document.body.classList.add('screen-locked');
     this.shell.closeTransient();
+    if (this.shell.settingsApp && this.shell.settingsApp.isOpen) this.shell.settingsApp.close();
+    if (this.shell.frames && typeof this.shell.frames.hideControls === 'function') this.shell.frames.hideControls();
+    if (this.shell.prompts && this.shell.prompts.isOpen) this.shell.prompts.close();
+    window.addEventListener('keydown', this.onKeyCapture, true);
     // The lock owns input: as the Windows shell this raises the shell over
     // the applications' windows with the keyboard, or the password field
     // never sees a key.
@@ -104,6 +126,7 @@ export class LockController {
 
   unlock() {
     this.isLocked = false;
+    window.removeEventListener('keydown', this.onKeyCapture, true);
     document.body.classList.remove('screen-locked');
     this.shell.setModalActive('lock', false);
     this.input.value = '';
@@ -114,6 +137,7 @@ export class LockController {
       if (!this.isLocked) this.el.classList.add('hidden');
       this.el.classList.remove('leaving');
     }, 300);
+    if (this.shell.prompts) this.shell.prompts.showNext();
     const seat = sessionSeat();
     if (seat && typeof seat.unlock === 'function') {
       try { seat.unlock(); } catch (_) {}

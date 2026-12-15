@@ -141,7 +141,7 @@ function pictureGrid(ctx, current) {
 function preview(current) {
   const art = h('div.st-preview-art');
   if (WALLPAPERS[current]) art.style.backgroundImage = presetCss(current);
-  else if (current && current.startsWith('/')) art.style.backgroundImage = `url("${current}")`;
+  else if (current && current.startsWith('/')) art.style.backgroundImage = `url("${current.replace(/["\\\r\n]/g, '\\$&')}")`;
   return h('div.st-preview',
     art,
     h('div.st-preview-islands', h('span.l'), h('span.c'), h('span.r')));

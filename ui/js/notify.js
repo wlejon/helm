@@ -193,7 +193,13 @@ export class NotificationCenter {
   iconFor(item) {
     if (item.shellIcon) return icon(item.shellIcon);
     let path = null;
-    if (item.imagePath) path = item.imagePath.replace(/^file:\/\//, '');
+    if (item.imagePath && typeof item.imagePath === 'string') {
+      let candidate = item.imagePath.trim();
+      if (candidate.startsWith('file://')) {
+        try { candidate = decodeURIComponent(candidate.slice(7)); } catch (_) { candidate = ''; }
+      }
+      if (candidate.startsWith('/')) path = appIconPath(candidate, 64) || candidate;
+    }
     if (!path && item.appIcon) path = appIconPath(item.appIcon.replace(/^file:\/\//, ''), 64);
     if (!path && item.desktopEntry) {
       const app = appdb.get(item.desktopEntry);

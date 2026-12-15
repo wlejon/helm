@@ -161,7 +161,7 @@ try {
   });
   assert(pcResponse && pcResponse.color && typeof pcResponse.color.r === 'number', 'onPickColor responds with RGB color');
 
-  // Test onFileChooser handler
+  // Test onFileChooser handler: never auto-approves caller-supplied currentFile without a picker
   assert(typeof handlers.fileChooser === 'function', 'onFileChooser handler registered');
   let fcResponse = null;
   await handlers.fileChooser({
@@ -172,14 +172,60 @@ try {
     respond(r) { fcResponse = r; },
     cancel() { fcResponse = { cancelled: true }; },
   });
-  assert(fcResponse && Array.isArray(fcResponse.uris) && fcResponse.uris[0] === 'file:///tmp/example.txt',
-    `onFileChooser responds with file URI: ${JSON.stringify(fcResponse)}`);
+  assert(fcResponse && fcResponse.cancelled === true,
+    `onFileChooser cancels without interactive picker instead of auto-approving currentFile: ${JSON.stringify(fcResponse)}`);
 
-  // Test onOpenUri handler
+  // With an explicit picker handler attached, onFileChooser returns the user selection
+  helm.portal.fileChooserHandler = async () => ({ uris: ['file:///tmp/picked.txt'] });
+  try {
+    fcResponse = null;
+    await handlers.fileChooser({
+      handle: '/org/freedesktop/portal/desktop/request/fc_test_picked',
+      appId: 'org.example.Files',
+      title: 'Open File',
+      options: {},
+      respond(r) { fcResponse = r; },
+      cancel() { fcResponse = { cancelled: true }; },
+    });
+    assert(fcResponse && Array.isArray(fcResponse.uris) && fcResponse.uris[0] === 'file:///tmp/picked.txt',
+      `onFileChooser responds with picker URI: ${JSON.stringify(fcResponse)}`);
+  } finally {
+    helm.portal.fileChooserHandler = null;
+  }
+
+  // Test onOpenUri handler: rejects file:// and bare app IDs, forwards safe http/https to default handler
   assert(typeof handlers.openUri === 'function', 'onOpenUri handler registered');
-  const openedTargets = [];
-  const origApp = bro.app;
-  bro.app = { ...(origApp || {}), open: async (u) => { openedTargets.push(u); return true; } };
+  let badUriRes = null;
+  await handlers.openUri({
+    handle: '/org/freedesktop/portal/desktop/request/uri_bad_file',
+    appId: 'org.example.Sandbox',
+    uri: 'file:///etc/passwd',
+    fd: -1,
+    options: {},
+    respond(r) { badUriRes = r; },
+    cancel() { badUriRes = { cancelled: true }; },
+  });
+  assert(badUriRes && badUriRes.cancelled === true, 'onOpenUri rejects file:// URIs');
+
+  badUriRes = null;
+  await handlers.openUri({
+    handle: '/org/freedesktop/portal/desktop/request/uri_bad_app',
+    appId: 'org.example.Sandbox',
+    uri: 'helm.term',
+    fd: -1,
+    options: {},
+    respond(r) { badUriRes = r; },
+    cancel() { badUriRes = { cancelled: true }; },
+  });
+  assert(badUriRes && badUriRes.cancelled === true, 'onOpenUri rejects bare app IDs');
+
+  const launchedTargets = [];
+  const origApps = bro.apps;
+  bro.apps = {
+    ...(origApps || {}),
+    getDefaultApp: (mime) => (mime === 'x-scheme-handler/https' ? { id: 'org.example.Browser' } : null),
+    launch: (id, opts) => { launchedTargets.push({ id, files: opts && opts.files }); return true; },
+  };
   let uriResponse = null;
   try {
     await handlers.openUri({
@@ -192,10 +238,12 @@ try {
       cancel() { uriResponse = { cancelled: true }; },
     });
   } finally {
-    bro.app = origApp;
+    bro.apps = origApps;
   }
   assert(uriResponse && uriResponse.success === true, 'onOpenUri responds with success: true');
-  assert(openedTargets[0] === 'https://bro.example.com/docs', 'onOpenUri forwards URI to bro.app.open');
+  assert(launchedTargets.length === 1 && launchedTargets[0].id === 'org.example.Browser'
+    && launchedTargets[0].files[0] === 'https://bro.example.com/docs',
+    `onOpenUri forwards URI to default scheme handler: ${JSON.stringify(launchedTargets)}`);
 
   // Test onInhibit handler -> bro.seat.inhibit / uninhibit
   assert(typeof handlers.inhibit === 'function', 'onInhibit handler registered');
