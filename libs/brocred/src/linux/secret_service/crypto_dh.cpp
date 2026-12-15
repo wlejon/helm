@@ -2,6 +2,7 @@
 #include "linux/secret_service/crypto_dh.h"
 
 #include <openssl/bn.h>
+#include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
 #include <openssl/rand.h>
@@ -35,7 +36,14 @@ struct BnCtxDeleter {
     void operator()(BN_CTX* ctx) const { if (ctx) BN_CTX_free(ctx); }
 };
 struct BnDeleter {
-    void operator()(BIGNUM* bn) const { if (bn) BN_free(bn); }
+    void operator()(BIGNUM* bn) const { if (bn) BN_clear_free(bn); }
+};
+struct BufferCleanser {
+    void* ptr;
+    size_t len;
+    ~BufferCleanser() {
+        if (ptr && len > 0) OPENSSL_cleanse(ptr, len);
+    }
 };
 struct CipherCtxDeleter {
     void operator()(EVP_CIPHER_CTX* ctx) const { if (ctx) EVP_CIPHER_CTX_free(ctx); }
@@ -136,6 +144,16 @@ Result DhOakley2Key::derive_aes_key(const std::vector<uint8_t>& client_public_ke
         return Result::failure("Failed to parse client public key");
     }
 
+    // Reject trivial/out-of-range DH public keys: require 1 < client_pub < prime - 1.
+    ScopedBn prime_minus_one(BN_dup(impl_->prime.get()));
+    if (!prime_minus_one || !BN_sub_word(prime_minus_one.get(), 1)) {
+        return Result::failure("Failed to compute DH prime bound");
+    }
+    if (BN_cmp(client_pub.get(), BN_value_one()) <= 0 ||
+        BN_cmp(client_pub.get(), prime_minus_one.get()) >= 0) {
+        return Result::failure("Invalid client DH public key (out of range)");
+    }
+
     // shared_secret = client_pub ^ private_key mod prime
     ScopedBn shared_secret(BN_new());
     if (BN_mod_exp(shared_secret.get(),
@@ -148,6 +166,7 @@ Result DhOakley2Key::derive_aes_key(const std::vector<uint8_t>& client_public_ke
 
     // Export shared secret to 128 bytes big-endian
     uint8_t secret_bytes[kOakley2PrimeBytes] = {0};
+    BufferCleanser cleanse_secret{secret_bytes, sizeof(secret_bytes)};
     if (BN_bn2binpad(shared_secret.get(), secret_bytes, kOakley2PrimeBytes) <= 0) {
         return Result::failure("Failed to format shared secret bytes");
     }
@@ -156,6 +175,7 @@ Result DhOakley2Key::derive_aes_key(const std::vector<uint8_t>& client_public_ke
     // Extract: PRK = HMAC-SHA256(salt=0x00*32, IKM=secret_bytes)
     const uint8_t zero_salt[32] = {0};
     uint8_t prk[32] = {0};
+    BufferCleanser cleanse_prk{prk, sizeof(prk)};
     unsigned int prk_len = 0;
     if (!HMAC(EVP_sha256(), zero_salt, sizeof(zero_salt),
               secret_bytes, sizeof(secret_bytes),
@@ -166,6 +186,7 @@ Result DhOakley2Key::derive_aes_key(const std::vector<uint8_t>& client_public_ke
     // Expand: OKM = HMAC-SHA256(PRK, info="\x01")
     const uint8_t info[] = {0x01};
     uint8_t okm[32] = {0};
+    BufferCleanser cleanse_okm{okm, sizeof(okm)};
     unsigned int okm_len = 0;
     if (!HMAC(EVP_sha256(), prk, prk_len,
               info, sizeof(info),
@@ -240,6 +261,7 @@ Result aes_128_cbc_decrypt(const AesKey& key,
     EVP_CIPHER_CTX_set_padding(ctx.get(), 1);
 
     std::vector<uint8_t> plain(ciphertext.size());
+    BufferCleanser cleanse_plain{plain.data(), plain.size()};
     int len1 = 0;
     if (EVP_DecryptUpdate(ctx.get(),
                           plain.data(),

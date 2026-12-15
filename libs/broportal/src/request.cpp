@@ -92,22 +92,33 @@ void Request::register_vtable() {
 }
 
 bool Request::complete(ResponseCode code, const VariantMap& results) {
-    std::lock_guard<std::mutex> lock(mu_);
-    if (closed_.load() || handle_.path.empty()) return false;
+    PortalBackend* backend = nullptr;
+    dbus::Bus* bus = nullptr;
+    std::string path;
+    CloseCallback cb;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (closed_.exchange(true) || handle_.path.empty()) return false;
+        backend = backend_;
+        bus = bus_;
+        path = handle_.path;
+        slot_.reset();
+        cb = std::move(on_close_);
+    }
 
     bool ok = false;
-    if (backend_) {
-        ok = backend_->emit_signal(
-            handle_.path,
+    if (backend) {
+        ok = backend->emit_signal(
+            path,
             "org.freedesktop.impl.portal.Request",
             "Response",
             [code, &results](dbus::Message& msg) {
                 msg.append_uint32(static_cast<uint32_t>(code));
                 msg.append_variant_map(results);
             });
-    } else if (bus_) {
-        ok = bus_->emit_signal(
-            handle_.path,
+    } else if (bus) {
+        ok = bus->emit_signal(
+            path,
             "org.freedesktop.impl.portal.Request",
             "Response",
             [code, &results](dbus::Message& msg) {
@@ -116,10 +127,6 @@ bool Request::complete(ResponseCode code, const VariantMap& results) {
             });
     }
 
-    closed_.store(true);
-    slot_.reset();
-
-    CloseCallback cb = std::move(on_close_);
     if (cb) {
         cb(*this);
     }

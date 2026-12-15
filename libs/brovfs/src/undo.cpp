@@ -141,6 +141,7 @@ UndoJournal::UndoJournal(std::shared_ptr<Trash> trash, size_t capacity)
 
 uint64_t UndoJournal::record(UndoKind kind, const OpResult& result, std::string label) {
     if (result.done.empty()) return 0;
+    std::lock_guard<std::mutex> lock(mutex_);
     UndoRecord r;
     r.id = next_id_++;
     r.kind = kind;
@@ -163,13 +164,47 @@ uint64_t UndoJournal::record(UndoKind kind, const OpResult& result, std::string 
     return done_.back().id;
 }
 
-const UndoRecord* UndoJournal::next_undo() const { return done_.empty() ? nullptr : &done_.back(); }
-const UndoRecord* UndoJournal::next_redo() const { return undone_.empty() ? nullptr : &undone_.back(); }
+const UndoRecord* UndoJournal::next_undo() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return done_.empty() ? nullptr : &done_.back();
+}
+
+const UndoRecord* UndoJournal::next_redo() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return undone_.empty() ? nullptr : &undone_.back();
+}
+
+std::optional<UndoRecord> UndoJournal::peek_undo() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (done_.empty()) return std::nullopt;
+    return done_.back();
+}
+
+std::optional<UndoRecord> UndoJournal::peek_redo() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (undone_.empty()) return std::nullopt;
+    return undone_.back();
+}
 
 OpResult UndoJournal::undo() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return undo_locked(std::nullopt);
+}
+
+OpResult UndoJournal::undo_if(uint64_t expected_id) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return undo_locked(expected_id);
+}
+
+OpResult UndoJournal::undo_locked(std::optional<uint64_t> expected_id) {
     OpResult res;
     if (done_.empty()) {
         res.errors.push_back({{}, {}, ec_of(Errc::not_found), "undo"});
+        detail::finish_result(res, false);
+        return res;
+    }
+    if (expected_id && done_.back().id != *expected_id) {
+        res.errors.push_back({{}, {}, ec_of(Errc::target_changed), "undo"});
         detail::finish_result(res, false);
         return res;
     }
@@ -249,9 +284,24 @@ OpResult UndoJournal::undo() {
 }
 
 OpResult UndoJournal::redo() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return redo_locked(std::nullopt);
+}
+
+OpResult UndoJournal::redo_if(uint64_t expected_id) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return redo_locked(expected_id);
+}
+
+OpResult UndoJournal::redo_locked(std::optional<uint64_t> expected_id) {
     OpResult res;
     if (undone_.empty()) {
         res.errors.push_back({{}, {}, ec_of(Errc::not_found), "redo"});
+        detail::finish_result(res, false);
+        return res;
+    }
+    if (expected_id && undone_.back().id != *expected_id) {
+        res.errors.push_back({{}, {}, ec_of(Errc::target_changed), "redo"});
         detail::finish_result(res, false);
         return res;
     }
@@ -378,6 +428,7 @@ bool parse_id(const std::string& s, FileId& id) {
 } // namespace
 
 std::string UndoJournal::save() const {
+    std::lock_guard<std::mutex> lock(mutex_);
     std::ostringstream o;
     o << "brovfs-undo 1\n";
     auto put = [&](const UndoRecord& r, bool in_redo) {
@@ -447,6 +498,7 @@ bool UndoJournal::load(const std::string& text, std::error_code& ec) {
             return false;
         }
     }
+    std::lock_guard<std::mutex> lock(mutex_);
     done_ = std::move(done);
     undone_ = std::move(undone);
     next_id_ = std::max(next_id_, max_id + 1);

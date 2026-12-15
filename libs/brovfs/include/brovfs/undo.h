@@ -24,6 +24,7 @@
 
 #include <deque>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -72,11 +73,15 @@ public:
 
     [[nodiscard]] const UndoRecord* next_undo() const; // newest not fully undone record
     [[nodiscard]] const UndoRecord* next_redo() const;
+    [[nodiscard]] std::optional<UndoRecord> peek_undo() const;
+    [[nodiscard]] std::optional<UndoRecord> peek_redo() const;
 
     // Reverses / replays the newest record. Refusals (Errc::source_changed,
     // restore_target_exists, not_reversible...) are in `errors` with nothing done.
     OpResult undo();
     OpResult redo();
+    OpResult undo_if(uint64_t expected_id);
+    OpResult redo_if(uint64_t expected_id);
 
     // Plain text, one record per block; paths as UTF-8 (WTF-8), percent-encoded.
     [[nodiscard]] std::string save() const;
@@ -86,6 +91,10 @@ public:
     [[nodiscard]] const std::deque<UndoRecord>& redo_stack() const noexcept { return undone_; }
 
 private:
+    OpResult undo_locked(std::optional<uint64_t> expected_id);
+    OpResult redo_locked(std::optional<uint64_t> expected_id);
+
+    mutable std::mutex mutex_;
     std::shared_ptr<Trash> trash_;
     size_t capacity_;
     uint64_t next_id_ = 1;

@@ -339,10 +339,10 @@ Value entryToJs(const ClipEntry& entry) {
                 dataObj.set(mime::kTextPlain, s);
             }
         } else {
-            Value buf = ev::createArrayBuffer(std::span<const uint8_t>(p.data.data(), p.data.size()));
-            payloadObj.set("data", buf);
-            typesObj.set(p.mime, buf);
-            dataObj.set(p.mime, buf);
+            ev::Persistent buf(ev::createArrayBuffer(std::span<const uint8_t>(p.data.data(), p.data.size())));
+            payloadObj.set("data", buf.get());
+            typesObj.set(p.mime, buf.get());
+            dataObj.set(p.mime, buf.get());
         }
         payloadsArr.push(payloadObj.build());
     }

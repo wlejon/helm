@@ -8,6 +8,9 @@
 #if defined(_WIN32)
 #include <windows.h>
 #else
+#include <atomic>
+#include <cerrno>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -162,55 +165,104 @@ bool FileKeystore::save_to_disk() {
     std::filesystem::path parent_dir = target_path.parent_path();
     if (!parent_dir.empty()) {
         std::filesystem::create_directories(parent_dir, ec);
+        if (ec) return false;
 #if !defined(_WIN32)
         ::chmod(parent_dir.c_str(), 0700);
 #endif
     }
 
-    std::filesystem::path temp_path = target_path;
-    temp_path += ".tmp";
-
-    {
-        std::ofstream file(temp_path, std::ios::trunc);
-        if (!file.is_open()) {
-            return false;
+    std::ostringstream payload;
+    payload << "BROCRED_KEYSTORE_V1\n";
+    for (const auto& [key, cred] : items_) {
+        auto ts_it = timestamps_.find(key);
+        uint64_t ts_ms = 0;
+        if (ts_it != timestamps_.end()) {
+            ts_ms = static_cast<uint64_t>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    ts_it->second.time_since_epoch()).count());
         }
 
-        file << "BROCRED_KEYSTORE_V1\n";
-        for (const auto& [key, cred] : items_) {
-            auto ts_it = timestamps_.find(key);
-            uint64_t ts_ms = 0;
-            if (ts_it != timestamps_.end()) {
-                ts_ms = static_cast<uint64_t>(
-                    std::chrono::duration_cast<std::chrono::milliseconds>(
-                        ts_it->second.time_since_epoch()).count());
-            }
+        payload << base64_encode(cred.service) << " "
+                << base64_encode(cred.account) << " "
+                << base64_encode(cred.secret) << " "
+                << ts_ms << " "
+                << cred.attributes.size();
 
-            file << base64_encode(cred.service) << " "
-                 << base64_encode(cred.account) << " "
-                 << base64_encode(cred.secret) << " "
-                 << ts_ms << " "
-                 << cred.attributes.size();
-
-            for (const auto& [k, v] : cred.attributes) {
-                file << " " << base64_encode(k) << " " << base64_encode(v);
-            }
-            file << "\n";
+        for (const auto& [k, v] : cred.attributes) {
+            payload << " " << base64_encode(k) << " " << base64_encode(v);
         }
+        payload << "\n";
     }
+    std::string data = payload.str();
 
 #if !defined(_WIN32)
-    ::chmod(temp_path.c_str(), 0600);
-#endif
+    static std::atomic<uint64_t> s_tmp_seq{0};
+    int fd = -1;
+    std::filesystem::path temp_path;
+    const pid_t pid = ::getpid();
+    for (int attempt = 0; attempt < 64; ++attempt) {
+        uint64_t seq = s_tmp_seq.fetch_add(1, std::memory_order_relaxed);
+        temp_path = target_path;
+        temp_path += ".tmp." + std::to_string(pid) + "." + std::to_string(seq);
+        fd = ::open(temp_path.c_str(),
+                    O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                    0600);
+        if (fd >= 0) break;
+        if (errno != EEXIST) return false;
+    }
+    if (fd < 0) return false;
+
+    const char* ptr = data.data();
+    size_t remaining = data.size();
+    bool write_ok = true;
+    while (remaining > 0) {
+        ssize_t n = ::write(fd, ptr, remaining);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            write_ok = false;
+            break;
+        }
+        ptr += n;
+        remaining -= static_cast<size_t>(n);
+    }
+    if (write_ok) {
+        ::fchmod(fd, 0600);
+        if (::fsync(fd) != 0) write_ok = false;
+    }
+    if (::close(fd) != 0) write_ok = false;
+
+    if (!write_ok) {
+        ::unlink(temp_path.c_str());
+        return false;
+    }
 
     std::filesystem::rename(temp_path, target_path, ec);
     if (ec) {
-        // Fallback copy & remove if rename across boundaries fails
+        ::unlink(temp_path.c_str());
+        return false;
+    }
+    return true;
+#else
+    std::filesystem::path temp_path = target_path;
+    temp_path += ".tmp";
+    {
+        std::ofstream file(temp_path, std::ios::binary | std::ios::trunc);
+        if (!file.is_open()) {
+            return false;
+        }
+        file.write(data.data(), static_cast<std::streamsize>(data.size()));
+        if (!file.good()) {
+            return false;
+        }
+    }
+    std::filesystem::rename(temp_path, target_path, ec);
+    if (ec) {
         std::filesystem::copy_file(temp_path, target_path,
                                    std::filesystem::copy_options::overwrite_existing, ec);
         std::filesystem::remove(temp_path, ec);
     }
     return !ec;
+#endif
 }
 
 Result FileKeystore::store_secret(const std::string& service, const std::string& account,

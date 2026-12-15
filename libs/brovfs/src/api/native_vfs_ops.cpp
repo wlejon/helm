@@ -97,8 +97,8 @@ PathRefusal checkJournalRecord(const bro::vfs::UndoRecord& rec, bool redo) {
     return {};
 }
 
-const bro::vfs::UndoRecord* nextRecord(const bro::vfs::UndoJournal& j, bool redo) {
-    return redo ? j.next_redo() : j.next_undo();
+std::optional<bro::vfs::UndoRecord> nextRecord(const bro::vfs::UndoJournal& j, bool redo) {
+    return redo ? j.peek_redo() : j.peek_undo();
 }
 
 // bro.vfs.undo() / redo(). Under a gate the record is checked here, on the JS
@@ -111,7 +111,7 @@ Value journalStep(bool redo) {
     std::optional<uint64_t> checkedId;
     if (pathGateActive()) {
         auto j = activeJournal();
-        const bro::vfs::UndoRecord* rec = j ? nextRecord(*j, redo) : nullptr;
+        auto rec = j ? nextRecord(*j, redo) : std::nullopt;
         if (rec) {
             if (auto refused = checkJournalRecord(*rec, redo)) {
                 return rejectWithAccessError(promise.get(), refused);
@@ -131,11 +131,12 @@ Value journalStep(bool redo) {
             return;
         }
         if (checkedId) {
-            const bro::vfs::UndoRecord* rec = nextRecord(*j, redo);
-            if ((rec ? rec->id : 0) != *checkedId) {
+            if (*checkedId == 0) {
                 resPtr->outcome = bro::vfs::Outcome::Failed;
                 return;
             }
+            *resPtr = redo ? j->redo_if(*checkedId) : j->undo_if(*checkedId);
+            return;
         }
         *resPtr = redo ? j->redo() : j->undo();
     };
@@ -338,13 +339,13 @@ void installOpsOnto(Value vfsObj) {
     // bro.vfs.canUndo() -> boolean
     vfs.def("canUndo", 0, [](Value, std::span<const Value>) -> Value {
         auto j = activeJournal();
-        return ev::fromBool(j && j->next_undo() != nullptr);
+        return ev::fromBool(j && j->peek_undo().has_value());
     });
 
     // bro.vfs.canRedo() -> boolean
     vfs.def("canRedo", 0, [](Value, std::span<const Value>) -> Value {
         auto j = activeJournal();
-        return ev::fromBool(j && j->next_redo() != nullptr);
+        return ev::fromBool(j && j->peek_redo().has_value());
     });
 
     // bro.vfs.undo() -> Promise<boolean>

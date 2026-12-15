@@ -348,9 +348,11 @@ void PipeWireRouter::handle_global(uint32_t id, uint32_t /*permissions*/,
                 if (!default_metadata_ && registry_) {
                     default_metadata_ = static_cast<pw_metadata*>(
                         pw_registry_bind(registry_, id, PW_TYPE_INTERFACE_Metadata, PW_VERSION_METADATA, 0));
-                    default_metadata_id_ = id;
-                    spa_zero(metadata_listener_);
-                    pw_metadata_add_listener(default_metadata_, &metadata_listener_, &metadata_events, this);
+                    if (default_metadata_) {
+                        default_metadata_id_ = id;
+                        spa_zero(metadata_listener_);
+                        pw_metadata_add_listener(default_metadata_, &metadata_listener_, &metadata_events, this);
+                    }
                 }
             }
         }

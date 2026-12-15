@@ -24,6 +24,10 @@ std::string desktopWriteRefusal(const std::string& what) {
 }
 
 std::string pathReadRefusal(const std::string& path, std::string* absolute) {
+    if (path.find('\0') != std::string::npos) {
+        if (absolute) *absolute = path;
+        return "Path contains embedded NUL byte";
+    }
     if (!ev::accessGateActive()) return {};
     std::error_code ec;
     const std::filesystem::path p = utf8Path(path);

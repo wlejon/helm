@@ -30,7 +30,7 @@ public:
     const std::string& path() const { return path_; }
 
     SecretServiceImpl* service() const { return service_; }
-    void set_service(SecretServiceImpl* s) { service_ = s; }
+    void set_service(SecretServiceImpl* s);
 
     std::string label() const;
     void set_label(std::string label);

@@ -39,6 +39,14 @@ SecretCollection::SecretCollection(std::string id,
     load_from_store();
 }
 
+void SecretCollection::set_service(SecretServiceImpl* s) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    service_ = s;
+    for (auto& [_, item] : items_by_id_) {
+        item->set_service(s);
+    }
+}
+
 std::string SecretCollection::label() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return label_;

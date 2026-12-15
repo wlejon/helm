@@ -259,7 +259,14 @@ void shutdownPortalAsync() {
     shutdownGlobalShortcuts();
     shutdownRemoteDesktop();
 
-    auto b = activeBackend();
+    std::shared_ptr<broportal::PortalBackend> b;
+    {
+        std::lock_guard lock(g_backend_mu);
+        if (g_custom_backend) b = g_custom_backend;
+        else if (g_custom_backend_raw)
+            b = std::shared_ptr<broportal::PortalBackend>(std::shared_ptr<void>{}, g_custom_backend_raw);
+        else b = g_default_backend;
+    }
     if (b && b->is_running()) {
         b->stop_background();
         b->stop();

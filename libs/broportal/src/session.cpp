@@ -122,27 +122,32 @@ bool Session::has_context(const std::string& key) const {
 }
 
 void Session::close() {
+    PortalBackend* backend = nullptr;
+    dbus::Bus* bus = nullptr;
+    std::string path;
     CloseCallback cb;
     {
         std::lock_guard<std::mutex> lock(mu_);
         if (closed_.exchange(true)) return;
-
-        if (!session_handle_.path.empty()) {
-            if (backend_) {
-                backend_->emit_signal(
-                    session_handle_.path,
-                    "org.freedesktop.impl.portal.Session",
-                    "Closed");
-            } else if (bus_) {
-                bus_->emit_signal(
-                    session_handle_.path,
-                    "org.freedesktop.impl.portal.Session",
-                    "Closed");
-            }
-        }
-
+        backend = backend_;
+        bus = bus_;
+        path = session_handle_.path;
         slot_.reset();
         cb = std::move(on_close_);
+    }
+
+    if (!path.empty()) {
+        if (backend) {
+            backend->emit_signal(
+                path,
+                "org.freedesktop.impl.portal.Session",
+                "Closed");
+        } else if (bus) {
+            bus->emit_signal(
+                path,
+                "org.freedesktop.impl.portal.Session",
+                "Closed");
+        }
     }
 
     if (cb) {

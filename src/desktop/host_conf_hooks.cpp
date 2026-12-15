@@ -461,16 +461,50 @@ Value hookLoadInitial(Value, std::span<const Value>) {
     return b.get();
 }
 
+bool isSafeIniSection(std::string_view s) {
+    if (s.empty()) return false;
+    for (unsigned char c : s) {
+        if (c == '\r' || c == '\n' || c == '\0' || c == '[' || c == ']') return false;
+    }
+    return true;
+}
+
+bool isSafeIniKey(std::string_view k) {
+    if (k.empty()) return false;
+    for (unsigned char c : k) {
+        if (c == '\r' || c == '\n' || c == '\0' || c == '[' || c == ']' || c == '=' || c == ':') return false;
+    }
+    return true;
+}
+
+bool isSafeIniValue(std::string_view v) {
+    for (unsigned char c : v) {
+        if (c == '\r' || c == '\n' || c == '\0') return false;
+    }
+    return true;
+}
+
 Value hookQueuePatch(Value, std::span<const Value> a) {
     if (a.size() < 3 || !ev::isString(a[0]) || !ev::isString(a[1])) return ev::fromBool(false);
     std::string section = ev::toUtf8(a[0]);
     std::string key = ev::toUtf8(a[1]);
     std::optional<std::string> raw;
     if (ev::isString(a[2])) raw = ev::toUtf8(a[2]);
+
+    const std::string refused =
+        ev::checkAccess(ev::AccessKind::DesktopWrite, "set " + section + "." + key + " in the desktop settings");
+    if (!refused.empty()) return ev::throwAccessError(refused, "EACCES");
+
+    if (!isSafeIniSection(section) || !isSafeIniKey(key) || (raw && !isSafeIniValue(*raw))) {
+        return ev::fromBool(false);
+    }
     return ev::fromBool(confIo().queuePatch(std::move(section), std::move(key), std::move(raw)));
 }
 
 Value hookFlush(Value, std::span<const Value>) {
+    const std::string refused =
+        ev::checkAccess(ev::AccessKind::DesktopWrite, "flush desktop settings");
+    if (!refused.empty()) return ev::throwAccessError(refused, "EACCES");
     return ev::fromBool(confIo().flush());
 }
 

@@ -33,6 +33,18 @@ int64_t get_file_size(const std::filesystem::path& path) {
     return -1;
 }
 
+bool is_safe_fail_app_name(const std::string& app_name) {
+    if (app_name.empty() || app_name == "." || app_name == "..") {
+        return false;
+    }
+    for (unsigned char c : app_name) {
+        if (c == '/' || c == '\\' || c == '\0' || c == ':' || c < 0x20) {
+            return false;
+        }
+    }
+    return true;
+}
+
 }  // namespace
 
 std::filesystem::path ThumbnailCache::default_cache_dir() {
@@ -78,7 +90,7 @@ std::filesystem::path ThumbnailCache::directory_for_size(ThumbnailSize size) con
 }
 
 std::filesystem::path ThumbnailCache::directory_for_fail(const std::string& app_name) const {
-    auto dir = app_name.empty() ? (base_dir_ / "fail") : (base_dir_ / "fail" / app_name);
+    auto dir = is_safe_fail_app_name(app_name) ? (base_dir_ / "fail" / app_name) : (base_dir_ / "fail");
     ensure_directory(dir);
     return dir;
 }

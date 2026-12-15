@@ -487,9 +487,29 @@ void LinuxMediaManager::discover_players() {
 
 void LinuxMediaManager::add_or_update_player(
     const std::string& well_known_name, const std::string& unique_name) {
+    std::shared_ptr<MprisMediaPlayer> existing;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto it = players_by_name_.find(well_known_name);
+        if (it != players_by_name_.end()) {
+            existing = it->second;
+            if (!unique_name.empty()) {
+                existing->set_unique_name(unique_name);
+                players_by_unique_[unique_name] = existing;
+            }
+        }
+    }
+
+    if (existing) {
+        existing->refresh_properties();
+        update_active_player_if_needed();
+        return;
+    }
+
+    // Construct outside mutex_ because MprisMediaPlayer refreshes D-Bus properties synchronously.
+    auto created = std::make_shared<MprisMediaPlayer>(bus_, well_known_name, unique_name);
     std::shared_ptr<MprisMediaPlayer> player;
     bool is_new = false;
-
     {
         std::lock_guard<std::mutex> lock(mutex_);
         auto it = players_by_name_.find(well_known_name);
@@ -499,9 +519,8 @@ void LinuxMediaManager::add_or_update_player(
                 player->set_unique_name(unique_name);
                 players_by_unique_[unique_name] = player;
             }
-            player->refresh_properties();
         } else {
-            player = std::make_shared<MprisMediaPlayer>(bus_, well_known_name, unique_name);
+            player = created;
             players_by_name_[well_known_name] = player;
             if (!unique_name.empty()) {
                 players_by_unique_[unique_name] = player;
@@ -512,6 +531,8 @@ void LinuxMediaManager::add_or_update_player(
 
     if (is_new) {
         notify_player_added(player);
+    } else if (player) {
+        player->refresh_properties();
     }
     update_active_player_if_needed();
 }
@@ -548,10 +569,6 @@ std::shared_ptr<MprisMediaPlayer> LinuxMediaManager::find_player_internal(
     auto it_n = players_by_name_.find(sender_or_name);
     if (it_n != players_by_name_.end()) {
         return it_n->second;
-    }
-
-    if (players_by_name_.size() == 1) {
-        return players_by_name_.begin()->second;
     }
 
     return nullptr;

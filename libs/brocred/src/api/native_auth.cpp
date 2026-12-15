@@ -52,15 +52,13 @@ void drainAuth() {
 }
 
 void shutdownAuth() {
+    // Dropped, not rejected: the page that asked is going, and its promises'
+    // reactions would run after its modules are unloaded.
     std::vector<PendingAuth> pending;
     {
         std::lock_guard lock(g_authMu);
         pending.swap(g_pendingAuth);
         g_queuedAuthEvents.clear();
-    }
-    for (auto& p : pending) {
-        ev::Persistent err(makeError("Authentication cancelled"));
-        ev::rejectPromise(p.promise.get(), err.get());
     }
 }
 

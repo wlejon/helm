@@ -1,6 +1,7 @@
 #include "linux_launcher.h"
 #include "desktop_entry.h"
 
+#include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
@@ -30,8 +31,37 @@ std::string sanitize_unit_name(std::string_view name) {
         }
     }
     if (out.empty()) out = "app";
+    if (out.front() == '-') out.front() = '_';
     return out;
 }
+
+#ifndef _WIN32
+int run_quiet_command(std::vector<std::string> args) {
+    if (args.empty()) return -1;
+    pid_t pid = ::fork();
+    if (pid < 0) return -1;
+    if (pid == 0) {
+        int devnull = ::open("/dev/null", O_RDWR);
+        if (devnull >= 0) {
+            ::dup2(devnull, STDIN_FILENO);
+            ::dup2(devnull, STDOUT_FILENO);
+            ::dup2(devnull, STDERR_FILENO);
+            if (devnull > STDERR_FILENO) ::close(devnull);
+        }
+        std::vector<char*> argv;
+        argv.reserve(args.size() + 1);
+        for (auto& a : args) argv.push_back(a.data());
+        argv.push_back(nullptr);
+        ::execvp(argv[0], argv.data());
+        ::_exit(127);
+    }
+    int status = 0;
+    while (::waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) return -1;
+    }
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+#endif
 
 std::string generate_random_suffix() {
     static std::mt19937_64 rng(std::random_device{}());
@@ -93,8 +123,7 @@ bool LinuxProcessHandle::terminate() {
     if (p <= 0 || !is_running_.load()) return false;
 
     if (is_systemd_scope_ && !scope_id_.empty()) {
-        std::string cmd = "systemctl --user stop " + scope_id_ + " >/dev/null 2>&1";
-        std::system(cmd.c_str());
+        run_quiet_command({"systemctl", "--user", "stop", "--", scope_id_});
     }
 
     // Send SIGTERM to process group if negative, else direct pid
@@ -112,8 +141,7 @@ bool LinuxProcessHandle::kill() {
     if (p <= 0 || !is_running_.load()) return false;
 
     if (is_systemd_scope_ && !scope_id_.empty()) {
-        std::string cmd = "systemctl --user kill --signal=SIGKILL " + scope_id_ + " >/dev/null 2>&1";
-        std::system(cmd.c_str());
+        run_quiet_command({"systemctl", "--user", "kill", "--signal=SIGKILL", "--", scope_id_});
     }
 
     ::kill(-static_cast<pid_t>(p), SIGKILL);
@@ -135,7 +163,7 @@ bool LinuxLauncher::is_systemd_user_available() {
     if (cached_status != -1) return cached_status == 1;
 
     // Fast check: is systemd-run available and can we talk to systemd user manager?
-    int ret = std::system("systemd-run --user --scope true >/dev/null 2>&1");
+    int ret = run_quiet_command({"systemd-run", "--user", "--scope", "true"});
     cached_status = (ret == 0) ? 1 : 0;
     return cached_status == 1;
 #else

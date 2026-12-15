@@ -67,7 +67,7 @@ bool percent_decode(const std::string& s, std::string& out) {
         }
         if (i + 2 >= s.size()) return false;
         int h = val(s[i + 1]), l = val(s[i + 2]);
-        if (h < 0 || l < 0) return false;
+        if (h < 0 || l < 0 || (h == 0 && l == 0)) return false;
         out.push_back(static_cast<char>(h * 16 + l));
         i += 2;
     }
@@ -529,20 +529,37 @@ private:
         fs::path stored = dir / "files" / name;
         sys::Stat st;
         if (!sys::lstat(stored, st, ec)) return false;
+        if (rec.path.empty() || rec.path.find('\0') != std::string::npos) {
+            ec = make_error_code(Errc::trash_info_invalid);
+            return false;
+        }
         fs::path orig(rec.path);
-        if (orig.is_relative()) {
-            // Top-directory trash: relative to $topdir.
-            fs::path top = dir.filename() == std::to_string(uid_) ? dir.parent_path().parent_path() : dir.parent_path();
-            if (dir == home_) {
+        fs::path orig_norm;
+        if (dir == home_) {
+            if (!orig.is_absolute()) {
                 ec = make_error_code(Errc::trash_info_invalid);
                 return false;
             }
-            orig = top / orig;
+            orig_norm = orig.lexically_normal();
+        } else {
+            // Top-directory trash: Path= must be relative to $topdir and stay inside it.
+            if (!orig.is_relative()) {
+                ec = make_error_code(Errc::trash_info_invalid);
+                return false;
+            }
+            fs::path top = dir.filename() == std::to_string(uid_) ? dir.parent_path().parent_path() : dir.parent_path();
+            fs::path top_norm = top.lexically_normal();
+            orig_norm = (top_norm / orig).lexically_normal();
+            fs::path rel = orig_norm.lexically_relative(top_norm);
+            if (rel.empty() || rel == "." || *rel.begin() == "..") {
+                ec = make_error_code(Errc::trash_info_invalid);
+                return false;
+            }
         }
         item.id = encode_id(dir, name);
-        item.original_path = orig.lexically_normal();
+        item.original_path = orig_norm;
         item.stored_path = stored;
-        item.name = leaf_name(orig).native();
+        item.name = leaf_name(orig_norm).native();
         item.deletion_time_ms = rec.deletion_ms;
         item.is_directory = st.kind == FileKind::Directory;
         if (item.is_directory) {

@@ -47,14 +47,12 @@ void drainBiometrics() {
             ev::resolvePromise(item->promise.get(), res.get());
         } else {
             ObjectBuilder res;
-            bool isAvailable = (item->caps.availability == brocred::BiometricAvailability::Available);
-            if (!events.empty()) {
-                isAvailable = (events.back().availability == brocred::BiometricAvailability::Available);
-            }
-            res.set("success", isAvailable);
+            auto availability = events.empty() ? item->caps.availability : events.back().availability;
+            res.set("success", false);
             res.set("method", brocred::to_string(item->caps.primary_type));
-            res.set("availability", brocred::to_string(item->caps.availability));
+            res.set("availability", brocred::to_string(availability));
             res.set("details", item->caps.details);
+            res.set("error", "Interactive biometric verification is not implemented");
             ev::resolvePromise(item->promise.get(), res.get());
         }
     }

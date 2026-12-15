@@ -133,13 +133,13 @@ bool PulseRouter::start() {
 }
 
 void PulseRouter::stop() {
-    if (!running_.exchange(false)) {
-        return;
-    }
+    running_.store(false);
 
     if (mainloop_) {
         pa_threaded_mainloop_lock(mainloop_);
         if (context_) {
+            pa_context_set_state_callback(context_, nullptr, nullptr);
+            pa_context_set_subscribe_callback(context_, nullptr, nullptr);
             pa_context_disconnect(context_);
             pa_context_unref(context_);
             context_ = nullptr;

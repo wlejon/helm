@@ -23,9 +23,17 @@ bool pathGateActive() {
 }
 
 PathRefusal checkPath(const std::filesystem::path& p, PathAccess access) {
+    std::string raw = absoluteUtf8(p);
+    if (p.native().find('\0') != std::filesystem::path::string_type::npos ||
+        raw.find('\0') != std::string::npos) {
+        PathRefusal r;
+        r.path = raw;
+        r.message = "Path contains embedded NUL byte";
+        return r;
+    }
     if (!ev::accessGateActive()) return {};
     PathRefusal r;
-    r.path = absoluteUtf8(p);
+    r.path = std::move(raw);
     r.message = ev::checkAccess(access == PathAccess::Write ? ev::AccessKind::Write : ev::AccessKind::Read, r.path);
     return r;
 }
