@@ -38,6 +38,15 @@ endif()
 
 project(helm VERSION 0.1.0 LANGUAGES C CXX)
 
+# Objective-C and Objective-C++ at the top level on Apple, as bro's own
+# CMakeLists does: enabled first inside a subproject (bro's Metal and
+# CoreAudio code, SDL's .m sources), their CMAKE_OBJC*_ variables come out
+# wrong for the other targets, and SDL's .m files compile as Objective-C++
+# with a C++ -std, which clang refuses.
+if(APPLE)
+    enable_language(OBJC OBJCXX)
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -75,6 +84,9 @@ if(NOT WIN32 AND bro_DIR AND NOT HELM_STATIC_ENGINE)
         list(APPEND CMAKE_PREFIX_PATH "${BRO_VCPKG_INSTALLED_DIR}")
     endif()
 else()
+    # bro's own bro and bro-headless, built with the engine they run on:
+    # test_permissions.js and test_permission_prompt.js drive them (below).
+    set(BRO_BUILD_EXECUTABLES ON)
     bro_dependency(bro GITHUB wlejon/bro TARGET bro_engine)
     set(BRO_DIR "${bro_SOURCE_DIR}")
     if(WIN32 OR HELM_STATIC_ENGINE)
@@ -179,8 +191,14 @@ set(BC_TEST_CLIENT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../brocompositor/build-relea
 # own executables from bro's build beside helm (`bro --revoke-app`,
 # `--dev-mode`, a fake app picking files in bro-headless), and
 # test_permission_prompt.js runs fake apps in bro-headless that ask helm's
-# prompt; each skips without them.
+# prompt; each skips without them. A subproject build has its own, built with
+# its engine, and uses those; never a tree beside it, which can be months old.
 set(_bro_cli "")
+if(TARGET bro AND TARGET bro-headless)
+    set(_bro_cli "$<TARGET_FILE:bro>")
+    # bro is added EXCLUDE_FROM_ALL: built with the test runner, as it is used.
+    add_dependencies(helm-headless bro bro-headless)
+endif()
 foreach(_c "${BRO_BINARY_DIR}/Release/bro.exe" "${BRO_BINARY_DIR}/bro.exe" "${BRO_BINARY_DIR}/bro"
            "${BRO_DIR}/build/Release/bro.exe" "${BRO_DIR}/build-release/bro" "${BRO_DIR}/build/bro")
     if(NOT _bro_cli AND EXISTS "${_c}")
