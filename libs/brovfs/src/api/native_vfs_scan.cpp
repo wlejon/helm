@@ -2,39 +2,51 @@
 #include "brovfs/path.h"
 #include "brovfs/scanner.h"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
 namespace brovfs::api {
 
 void installScanOnto(Value vfsObj) {
     ObjectBuilder vfs(vfsObj);
 
     vfs.def("scan", 1, [](Value, std::span<const Value> args) -> Value {
+        ev::Persistent arg0(args.size() > 0 ? args[0] : ev::undefined());
+        ev::Persistent arg1(args.size() > 1 ? args[1] : ev::undefined());
+
+        const bool hasPath = !args.empty() && ev::isString(arg0.get());
+        std::string pathStr;
+        bro::vfs::ScanOptions scanOpts;
+        if (hasPath) {
+            pathStr = ev::toUtf8(arg0.get());
+            if (args.size() > 1 && ev::isObject(arg1.get())) {
+                ev::Persistent recVal(ev::getProperty(arg1.get(), "recursive"));
+                if (ev::isBool(recVal.get())) scanOpts.recursive = ev::toBool(recVal.get());
+
+                ev::Persistent maxDVal(ev::getProperty(arg1.get(), "maxDepth"));
+                if (ev::isNumber(maxDVal.get())) {
+                    double d = ev::toDouble(maxDVal.get());
+                    if (std::isfinite(d) && d >= 0.0) {
+                        scanOpts.max_depth = static_cast<uint32_t>(std::min(d, static_cast<double>(UINT32_MAX)));
+                    }
+                }
+
+                ev::Persistent hidVal(ev::getProperty(arg1.get(), "includeHidden"));
+                if (ev::isBool(hidVal.get())) scanOpts.include_hidden = ev::toBool(hidVal.get());
+            }
+        }
+
         ev::Persistent promise(ev::createPromise());
 
-        if (args.empty() || !ev::isString(args[0])) {
+        if (!hasPath) {
             ev::Persistent err(makeError("bro.vfs.scan requires a directory path as the first argument"));
             ev::rejectPromise(promise.get(), err.get());
             return promise.get();
         }
 
-        std::string pathStr = ev::toUtf8(args[0]);
         if (auto refused = checkPath(bro::vfs::path_from_utf8(pathStr), PathAccess::Read)) {
             return rejectWithAccessError(promise.get(), refused);
-        }
-        bro::vfs::ScanOptions scanOpts;
-
-        if (args.size() > 1 && ev::isObject(args[1])) {
-            ev::Persistent opt(args[1]);
-            Value recVal = ev::getProperty(opt.get(), "recursive");
-            if (ev::isBool(recVal)) scanOpts.recursive = ev::toBool(recVal);
-
-            Value maxDVal = ev::getProperty(opt.get(), "maxDepth");
-            if (ev::isNumber(maxDVal)) {
-                double d = ev::toDouble(maxDVal);
-                if (d >= 0.0) scanOpts.max_depth = static_cast<uint32_t>(d);
-            }
-
-            Value hidVal = ev::getProperty(opt.get(), "includeHidden");
-            if (ev::isBool(hidVal)) scanOpts.include_hidden = ev::toBool(hidVal);
         }
 
         auto job = std::make_shared<VfsAsyncJob>();
@@ -45,13 +57,13 @@ void installScanOnto(Value vfsObj) {
             *resultPtr = bro::vfs::scan_directory(bro::vfs::path_from_utf8(pathStr), scanOpts);
         };
 
-
         job->settle = [resultPtr](Value pVal) {
+            ev::Persistent p(pVal);
             if (!resultPtr->errors.empty() && resultPtr->entries.empty()) {
                 const auto& firstErr = resultPtr->errors[0];
                 std::string msg = "Scan failed for " + bro::vfs::path_to_utf8(firstErr.path) + ": " + firstErr.code.message();
                 ev::Persistent err(makeError(msg));
-                ev::rejectPromise(pVal, err.get());
+                ev::rejectPromise(p.get(), err.get());
                 return;
             }
 
@@ -60,7 +72,7 @@ void installScanOnto(Value vfsObj) {
                 ev::Persistent itemVal(entryToJs(resultPtr->entries[i]));
                 arr.set(ev::setElement(arr.get(), static_cast<uint32_t>(i), itemVal.get()));
             }
-            ev::resolvePromise(pVal, arr.get());
+            ev::resolvePromise(p.get(), arr.get());
         };
 
         job->worker = std::thread([job]() {

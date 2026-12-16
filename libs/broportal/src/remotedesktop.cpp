@@ -1,6 +1,7 @@
 #include "broportal/remotedesktop.h"
 #include "broportal/backend.h"
 
+#include <atomic>
 #include <iostream>
 
 namespace broportal {
@@ -41,7 +42,8 @@ ResponseCode RemoteDesktopInterface::create_session(
         return ResponseCode::OtherError;
     }
 
-    std::string sess_id = "remotedesktop-" + std::to_string(reinterpret_cast<uintptr_t>(session.get()));
+    static std::atomic<uint64_t> next_session_id{1};
+    std::string sess_id = "remotedesktop-" + std::to_string(next_session_id.fetch_add(1, std::memory_order_relaxed));
     session->set_session_id(sess_id);
     results["session_id"] = Variant(sess_id);
 
@@ -118,6 +120,15 @@ namespace {
 int deny_input(sd_bus_message* m, const ObjectPath& session) {
     return sd_bus_reply_method_errorf(m, SD_BUS_ERROR_ACCESS_DENIED,
                                       "Session %s was not granted that device", session.path.c_str());
+}
+
+bool sender_owns_session(const std::shared_ptr<Session>& session, sd_bus_message* m) {
+    if (!session) return false;
+    if (!session->has_context("dbus_sender")) return true;
+    const char* sender = sd_bus_message_get_sender(m);
+    if (!sender || !*sender) return false;
+    const auto owner = std::any_cast<std::string>(session->get_context("dbus_sender"));
+    return owner == sender;
 }
 
 }  // namespace
@@ -295,6 +306,14 @@ int RemoteDesktopInterface::dbus_create_session(sd_bus_message* m, void* userdat
     auto req = self->backend_.create_request(handle, app_id);
     VariantMap results;
     ResponseCode code = self->create_session(handle, session_handle, app_id, options, results);
+    if (code == ResponseCode::Success) {
+        const char* sender = sd_bus_message_get_sender(m);
+        if (sender && *sender) {
+            if (auto sess = self->backend_.get_session(session_handle)) {
+                sess->set_context("dbus_sender", std::string(sender));
+            }
+        }
+    }
 
     sd_bus_message* reply = nullptr;
     int r = sd_bus_message_new_method_return(m, &reply);
@@ -321,6 +340,11 @@ int RemoteDesktopInterface::dbus_select_devices(sd_bus_message* m, void* userdat
         !msg.read_string(&app_id) ||
         !msg.read_variant_map(&options)) {
         return sd_bus_reply_method_errorf(m, SD_BUS_ERROR_INVALID_ARGS, "Invalid parameters");
+    }
+
+    if (auto sess = self->backend_.get_session(session_handle); sess && !sender_owns_session(sess, m)) {
+        return sd_bus_reply_method_errorf(m, SD_BUS_ERROR_ACCESS_DENIED,
+                                          "Caller does not own session %s", session_handle.path.c_str());
     }
 
     auto req = self->backend_.create_request(handle, app_id);
@@ -353,6 +377,11 @@ int RemoteDesktopInterface::dbus_start(sd_bus_message* m, void* userdata, sd_bus
         !msg.read_string(&parent_window) ||
         !msg.read_variant_map(&options)) {
         return sd_bus_reply_method_errorf(m, SD_BUS_ERROR_INVALID_ARGS, "Invalid parameters");
+    }
+
+    if (auto sess = self->backend_.get_session(session_handle); sess && !sender_owns_session(sess, m)) {
+        return sd_bus_reply_method_errorf(m, SD_BUS_ERROR_ACCESS_DENIED,
+                                          "Caller does not own session %s", session_handle.path.c_str());
     }
 
     auto req = self->backend_.create_request(handle, app_id);
@@ -389,7 +418,8 @@ int RemoteDesktopInterface::dbus_notify_keyboard_keycode(sd_bus_message* m, void
         return sd_bus_reply_method_errorf(m, SD_BUS_ERROR_INVALID_ARGS, "Invalid parameters");
     }
 
-    if (!self->input_allowed(session, DeviceType::Keyboard)) return deny_input(m, session);
+    auto sess = self->backend_.get_session(session);
+    if (!sender_owns_session(sess, m) || !self->input_allowed(session, DeviceType::Keyboard)) return deny_input(m, session);
     self->notify_keyboard_keycode(session, options, keycode, state);
     return sd_bus_reply_method_return(m, "");
 }
@@ -410,7 +440,8 @@ int RemoteDesktopInterface::dbus_notify_keyboard_keysym(sd_bus_message* m, void*
         return sd_bus_reply_method_errorf(m, SD_BUS_ERROR_INVALID_ARGS, "Invalid parameters");
     }
 
-    if (!self->input_allowed(session, DeviceType::Keyboard)) return deny_input(m, session);
+    auto sess = self->backend_.get_session(session);
+    if (!sender_owns_session(sess, m) || !self->input_allowed(session, DeviceType::Keyboard)) return deny_input(m, session);
     self->notify_keyboard_keysym(session, options, keysym, state);
     return sd_bus_reply_method_return(m, "");
 }
@@ -430,7 +461,8 @@ int RemoteDesktopInterface::dbus_notify_pointer_motion(sd_bus_message* m, void* 
         return sd_bus_reply_method_errorf(m, SD_BUS_ERROR_INVALID_ARGS, "Invalid parameters");
     }
 
-    if (!self->input_allowed(session, DeviceType::Pointer)) return deny_input(m, session);
+    auto sess = self->backend_.get_session(session);
+    if (!sender_owns_session(sess, m) || !self->input_allowed(session, DeviceType::Pointer)) return deny_input(m, session);
     self->notify_pointer_motion(session, options, dx, dy);
     return sd_bus_reply_method_return(m, "");
 }
@@ -452,7 +484,8 @@ int RemoteDesktopInterface::dbus_notify_pointer_motion_absolute(sd_bus_message* 
         return sd_bus_reply_method_errorf(m, SD_BUS_ERROR_INVALID_ARGS, "Invalid parameters");
     }
 
-    if (!self->input_allowed(session, DeviceType::Pointer)) return deny_input(m, session);
+    auto sess = self->backend_.get_session(session);
+    if (!sender_owns_session(sess, m) || !self->input_allowed(session, DeviceType::Pointer)) return deny_input(m, session);
     self->notify_pointer_motion_absolute(session, options, stream, x, y);
     return sd_bus_reply_method_return(m, "");
 }
@@ -473,7 +506,8 @@ int RemoteDesktopInterface::dbus_notify_pointer_button(sd_bus_message* m, void* 
         return sd_bus_reply_method_errorf(m, SD_BUS_ERROR_INVALID_ARGS, "Invalid parameters");
     }
 
-    if (!self->input_allowed(session, DeviceType::Pointer)) return deny_input(m, session);
+    auto sess = self->backend_.get_session(session);
+    if (!sender_owns_session(sess, m) || !self->input_allowed(session, DeviceType::Pointer)) return deny_input(m, session);
     self->notify_pointer_button(session, options, button, state);
     return sd_bus_reply_method_return(m, "");
 }
@@ -493,7 +527,8 @@ int RemoteDesktopInterface::dbus_notify_pointer_axis(sd_bus_message* m, void* us
         return sd_bus_reply_method_errorf(m, SD_BUS_ERROR_INVALID_ARGS, "Invalid parameters");
     }
 
-    if (!self->input_allowed(session, DeviceType::Pointer)) return deny_input(m, session);
+    auto sess = self->backend_.get_session(session);
+    if (!sender_owns_session(sess, m) || !self->input_allowed(session, DeviceType::Pointer)) return deny_input(m, session);
     self->notify_pointer_axis(session, options, dx, dy);
     return sd_bus_reply_method_return(m, "");
 }
@@ -514,7 +549,8 @@ int RemoteDesktopInterface::dbus_notify_pointer_axis_discrete(sd_bus_message* m,
         return sd_bus_reply_method_errorf(m, SD_BUS_ERROR_INVALID_ARGS, "Invalid parameters");
     }
 
-    if (!self->input_allowed(session, DeviceType::Pointer)) return deny_input(m, session);
+    auto sess = self->backend_.get_session(session);
+    if (!sender_owns_session(sess, m) || !self->input_allowed(session, DeviceType::Pointer)) return deny_input(m, session);
     self->notify_pointer_axis_discrete(session, options, axis, steps);
     return sd_bus_reply_method_return(m, "");
 }
@@ -537,7 +573,8 @@ int RemoteDesktopInterface::dbus_notify_touch_down(sd_bus_message* m, void* user
         return sd_bus_reply_method_errorf(m, SD_BUS_ERROR_INVALID_ARGS, "Invalid parameters");
     }
 
-    if (!self->input_allowed(session, DeviceType::Touchscreen)) return deny_input(m, session);
+    auto sess = self->backend_.get_session(session);
+    if (!sender_owns_session(sess, m) || !self->input_allowed(session, DeviceType::Touchscreen)) return deny_input(m, session);
     self->notify_touch_down(session, options, stream, slot, x, y);
     return sd_bus_reply_method_return(m, "");
 }
@@ -560,7 +597,8 @@ int RemoteDesktopInterface::dbus_notify_touch_motion(sd_bus_message* m, void* us
         return sd_bus_reply_method_errorf(m, SD_BUS_ERROR_INVALID_ARGS, "Invalid parameters");
     }
 
-    if (!self->input_allowed(session, DeviceType::Touchscreen)) return deny_input(m, session);
+    auto sess = self->backend_.get_session(session);
+    if (!sender_owns_session(sess, m) || !self->input_allowed(session, DeviceType::Touchscreen)) return deny_input(m, session);
     self->notify_touch_motion(session, options, stream, slot, x, y);
     return sd_bus_reply_method_return(m, "");
 }
@@ -579,7 +617,8 @@ int RemoteDesktopInterface::dbus_notify_touch_up(sd_bus_message* m, void* userda
         return sd_bus_reply_method_errorf(m, SD_BUS_ERROR_INVALID_ARGS, "Invalid parameters");
     }
 
-    if (!self->input_allowed(session, DeviceType::Touchscreen)) return deny_input(m, session);
+    auto sess = self->backend_.get_session(session);
+    if (!sender_owns_session(sess, m) || !self->input_allowed(session, DeviceType::Touchscreen)) return deny_input(m, session);
     self->notify_touch_up(session, options, slot);
     return sd_bus_reply_method_return(m, "");
 }

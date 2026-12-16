@@ -204,6 +204,7 @@ void installThumbOnto(Value thumbVal) {
             return ev::throwTypeError("bro.thumb.invalidate requires a file path string");
         }
         std::filesystem::path p(ev::toUtf8(pathP.get()));
+        if (auto refused = checkPath(p, PathAccess::Read)) return throwAccessError(refused);
         ThumbnailService* svc = getService();
         if (!svc) return ev::fromBool(false);
         Result r = svc->cache().invalidate(p);
@@ -327,6 +328,7 @@ void installThumbOnto(Value thumbVal) {
         if (ev::isString(appP.get())) {
             appName = ev::toUtf8(appP.get());
         }
+        if (auto refused = checkPath(p, PathAccess::Read)) return throwAccessError(refused);
         ThumbnailService* svc = getService();
         if (!svc) return ev::fromBool(false);
         return ev::fromBool(svc->cache().clear_failure(p, appName).ok);
@@ -334,14 +336,17 @@ void installThumbOnto(Value thumbVal) {
 
     // bro.thumb.clearCache(path?) -> boolean
     thumb.def("clearCache", 0, [](Value, std::span<const Value> args) -> Value {
-        ThumbnailService* svc = getService();
-        if (!svc) return ev::fromBool(false);
-
         ev::Persistent pathP(args.empty() ? ev::undefined() : args[0]);
         if (ev::isString(pathP.get())) {
             std::filesystem::path p(ev::toUtf8(pathP.get()));
+            if (auto refused = checkPath(p, PathAccess::Read)) return throwAccessError(refused);
+            ThumbnailService* svc = getService();
+            if (!svc) return ev::fromBool(false);
             return ev::fromBool(svc->cache().invalidate(p).ok);
         }
+        ThumbnailService* svc = getService();
+        if (!svc) return ev::fromBool(false);
+        if (auto refused = checkPath(svc->cache().base_dir(), PathAccess::Write)) return throwAccessError(refused);
         ThumbnailSize sizes[] = {
             ThumbnailSize::Normal,
             ThumbnailSize::Large,

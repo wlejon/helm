@@ -128,7 +128,7 @@ void parseAndFulfillRemoteDesktop(const std::shared_ptr<QueuedRemoteDesktopReque
         ev::Persistent pLen(ev::getProperty(pStreams.get(), "length"));
         if (ev::isNumber(pLen.get())) {
             StreamList stream_list;
-            uint32_t len = static_cast<uint32_t>(ev::toDouble(pLen.get()));
+            uint32_t len = arrayLength(pStreams.get(), 1024);
             for (uint32_t i = 0; i < len; ++i) {
                 ev::Persistent item(ev::getElement(pStreams.get(), i));
                 if (ev::isNumber(item.get())) {
@@ -520,8 +520,8 @@ void installRemoteDesktopOnto(Value portalObj) {
     // bro.portal.offRemoteDesktop(handlerOrHandle) -> boolean
     auto offStartFn = [](Value, std::span<const Value> args) -> Value {
         ev::Persistent p0(args.size() > 0 ? args[0] : ev::undefined());
-        std::lock_guard lock(g_rd_mu);
         if (ev::isFunction(p0.get())) {
+            std::lock_guard lock(g_rd_mu);
             g_rd_handlers.erase(
                 std::remove_if(g_rd_handlers.begin(), g_rd_handlers.end(),
                                [&](const HandlerEntry& e) {
@@ -534,6 +534,7 @@ void installRemoteDesktopOnto(Value portalObj) {
             ev::Persistent pId(ev::getProperty(p0.get(), "id"));
             if (ev::isNumber(pId.get())) {
                 uint64_t hid = static_cast<uint64_t>(ev::toDouble(pId.get()));
+                std::lock_guard lock(g_rd_mu);
                 g_rd_handlers.erase(
                     std::remove_if(g_rd_handlers.begin(), g_rd_handlers.end(),
                                    [hid](const HandlerEntry& e) { return e.id == hid; }),
@@ -586,8 +587,8 @@ void installRemoteDesktopOnto(Value portalObj) {
     // bro.portal.offRemoteDesktopInput(handlerOrHandle) -> boolean
     portal.def("offRemoteDesktopInput", 1, [](Value, std::span<const Value> args) -> Value {
         ev::Persistent p0(args.size() > 0 ? args[0] : ev::undefined());
-        std::lock_guard lock(g_rd_mu);
         if (ev::isFunction(p0.get())) {
+            std::lock_guard lock(g_rd_mu);
             g_rd_input_handlers.erase(
                 std::remove_if(g_rd_input_handlers.begin(), g_rd_input_handlers.end(),
                                [&](const HandlerEntry& e) {
@@ -600,6 +601,7 @@ void installRemoteDesktopOnto(Value portalObj) {
             ev::Persistent pId(ev::getProperty(p0.get(), "id"));
             if (ev::isNumber(pId.get())) {
                 uint64_t hid = static_cast<uint64_t>(ev::toDouble(pId.get()));
+                std::lock_guard lock(g_rd_mu);
                 g_rd_input_handlers.erase(
                     std::remove_if(g_rd_input_handlers.begin(), g_rd_input_handlers.end(),
                                    [hid](const HandlerEntry& e) { return e.id == hid; }),

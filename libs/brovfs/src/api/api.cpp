@@ -122,11 +122,12 @@ bool drainAsyncJobs() {
         if (job->worker.joinable()) {
             job->worker.join();
         }
+        ev::Persistent promiseP(job->promise.get());
         if (!job->error.empty()) {
             ev::Persistent err(makeError(job->error));
-            ev::rejectPromise(job->promise.get(), err.get());
+            ev::rejectPromise(promiseP.get(), err.get());
         } else if (job->settle) {
-            job->settle(job->promise.get());
+            job->settle(promiseP.get());
         }
     }
     return true;

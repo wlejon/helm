@@ -11,15 +11,18 @@ void installTrashOnto(Value vfsObj) {
 
     // bro.vfs.trash(path) -> Promise<TrashEntry>
     vfs.def("trash", 1, [](Value, std::span<const Value> args) -> Value {
+        ev::Persistent arg0(args.empty() ? ev::undefined() : args[0]);
+        const bool hasPath = !args.empty() && ev::isString(arg0.get());
+        std::string pathStr = hasPath ? ev::toUtf8(arg0.get()) : "";
+
         ev::Persistent promise(ev::createPromise());
 
-        if (args.empty() || !ev::isString(args[0])) {
+        if (!hasPath) {
             ev::Persistent err(makeError("bro.vfs.trash requires a path argument"));
             ev::rejectPromise(promise.get(), err.get());
             return promise.get();
         }
 
-        std::string pathStr = ev::toUtf8(args[0]);
         std::filesystem::path path = std::filesystem::path(pathStr);
         if (auto refused = checkPath(path, PathAccess::Write)) {
             return rejectWithAccessError(promise.get(), refused);
@@ -57,17 +60,18 @@ void installTrashOnto(Value vfsObj) {
         };
 
         job->settle = [resPtr, itemPtr](Value pVal) {
+            ev::Persistent p(pVal);
             if (!resPtr->ok()) {
                 std::string msg = "Trash failed";
                 if (!resPtr->errors.empty()) {
                     msg = resPtr->errors[0].message();
                 }
                 ev::Persistent err(makeError(msg));
-                ev::rejectPromise(pVal, err.get());
+                ev::rejectPromise(p.get(), err.get());
                 return;
             }
             ev::Persistent itemVal(trashItemToJs(*itemPtr));
-            ev::resolvePromise(pVal, itemVal.get());
+            ev::resolvePromise(p.get(), itemVal.get());
         };
 
         job->worker = std::thread([job]() {
@@ -85,15 +89,17 @@ void installTrashOnto(Value vfsObj) {
 
     // bro.vfs.restoreTrash(trashId) -> Promise<boolean>
     vfs.def("restoreTrash", 1, [](Value, std::span<const Value> args) -> Value {
+        ev::Persistent arg0(args.empty() ? ev::undefined() : args[0]);
+        const bool hasId = !args.empty() && ev::isString(arg0.get());
+        std::string trashId = hasId ? ev::toUtf8(arg0.get()) : "";
+
         ev::Persistent promise(ev::createPromise());
 
-        if (args.empty() || !ev::isString(args[0])) {
+        if (!hasId) {
             ev::Persistent err(makeError("bro.vfs.restoreTrash requires a trashId argument"));
             ev::rejectPromise(promise.get(), err.get());
             return promise.get();
         }
-
-        std::string trashId = ev::toUtf8(args[0]);
 
         // Restoring writes the item's original path. Under a gate the trash is
         // listed here to find it, so the gate is asked on this thread; an item
@@ -130,7 +136,8 @@ void installTrashOnto(Value vfsObj) {
         };
 
         job->settle = [successPtr](Value pVal) {
-            ev::resolvePromise(pVal, ev::fromBool(*successPtr));
+            ev::Persistent p(pVal);
+            ev::resolvePromise(p.get(), ev::fromBool(*successPtr));
         };
 
         job->worker = std::thread([job]() {
@@ -162,6 +169,7 @@ void installTrashOnto(Value vfsObj) {
         };
 
         job->settle = [itemsPtr](Value pVal) {
+            ev::Persistent p(pVal);
             // Under a gate the listing holds only items whose original path the
             // program may read: the rest are left out, not refused, so a program
             // granted part of the disk still sees its own trash.
@@ -175,7 +183,7 @@ void installTrashOnto(Value vfsObj) {
                 ev::Persistent itemVal(trashItemToJs((*itemsPtr)[i]));
                 arr.set(ev::setElement(arr.get(), static_cast<uint32_t>(i), itemVal.get()));
             }
-            ev::resolvePromise(pVal, arr.get());
+            ev::resolvePromise(p.get(), arr.get());
         };
 
         job->worker = std::thread([job]() {
@@ -229,7 +237,8 @@ void installTrashOnto(Value vfsObj) {
         };
 
         job->settle = [](Value pVal) {
-            ev::resolvePromise(pVal, ev::undefined());
+            ev::Persistent p(pVal);
+            ev::resolvePromise(p.get(), ev::undefined());
         };
 
         job->worker = std::thread([job]() {

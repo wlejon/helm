@@ -14,23 +14,31 @@ std::optional<Image> image_from_struct(const dbus::Value& raw) {
     auto bps = f[4].to_int(), ch = f[5].to_int();
     const auto* data = f[6].as_bytes();
     if (!w || !h || !stride || !alpha || !bps || !ch || !data) return std::nullopt;
-    if (*w <= 0 || *h <= 0 || *w > 16384 || *h > 16384) return std::nullopt;
+    constexpr int64_t kMaxImageDim = 2048;
+    constexpr size_t kMaxImageRgbaBytes = 16u * 1024u * 1024u;
+    constexpr size_t kMaxInputBytes = 32u * 1024u * 1024u;
+    if (*w <= 0 || *h <= 0 || *w > kMaxImageDim || *h > kMaxImageDim) return std::nullopt;
     if (*bps != 8) return std::nullopt;
     if (*ch != 3 && *ch != 4) return std::nullopt;
     if (*alpha && *ch != 4) return std::nullopt;
+    if (data->size() > kMaxInputBytes) return std::nullopt;
     const size_t width = static_cast<size_t>(*w), height = static_cast<size_t>(*h);
+    const size_t rgba_bytes = width * height * 4;
+    if (rgba_bytes == 0 || rgba_bytes > kMaxImageRgbaBytes) return std::nullopt;
     const size_t channels = static_cast<size_t>(*ch);
     const size_t row_bytes = width * channels;
-    if (*stride < 0 || static_cast<size_t>(*stride) < row_bytes) return std::nullopt;
+    if (*stride < 0 || static_cast<size_t>(*stride) < row_bytes ||
+        static_cast<size_t>(*stride) > kMaxInputBytes) return std::nullopt;
     const size_t rowstride = static_cast<size_t>(*stride);
     // GdkPixbuf does not pad the last row.
-    const size_t need = rowstride * (height - 1) + row_bytes;
-    if (data->size() < need) return std::nullopt;
+    const uint64_t need = static_cast<uint64_t>(rowstride) * static_cast<uint64_t>(height - 1) +
+                          static_cast<uint64_t>(row_bytes);
+    if (need > data->size()) return std::nullopt;
 
     Image img;
     img.width = static_cast<int32_t>(width);
     img.height = static_cast<int32_t>(height);
-    img.rgba.resize(width * height * 4);
+    img.rgba.resize(rgba_bytes);
     uint8_t* out = img.rgba.data();
     for (size_t y = 0; y < height; ++y) {
         const uint8_t* row = data->data() + y * rowstride;

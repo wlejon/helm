@@ -30,6 +30,7 @@ VerifyResult verify_password(const std::string&, const std::string&, const std::
 
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 
 namespace brocred {
 
@@ -62,10 +63,14 @@ int pam_conversation_callback(int num_msg, const struct pam_message** msg,
 }
 
 std::string get_current_linux_user() {
-    const char* user = getlogin();
-    if (user && *user) return user;
-    struct passwd* pw = getpwuid(getuid());
-    if (pw && pw->pw_name) return pw->pw_name;
+    long buf_size = sysconf(_SC_GETPW_R_SIZE_MAX);
+    if (buf_size <= 0) buf_size = 16384;
+    std::vector<char> buf(static_cast<size_t>(buf_size));
+    struct passwd pwd{};
+    struct passwd* result = nullptr;
+    if (getpwuid_r(getuid(), &pwd, buf.data(), buf.size(), &result) == 0 && result && result->pw_name) {
+        return result->pw_name;
+    }
     const char* uenv = std::getenv("USER");
     if (uenv && *uenv) return uenv;
     return "";
@@ -117,6 +122,9 @@ VerifyResult verify_password(const std::string& username, const std::string& dom
     }
 
     r = pam_authenticate(pamh, PAM_DISALLOW_NULL_AUTHTOK);
+    if (r == PAM_SUCCESS) {
+        r = pam_acct_mgmt(pamh, PAM_DISALLOW_NULL_AUTHTOK);
+    }
     std::string err_msg;
     if (r != PAM_SUCCESS) {
         err_msg = pam_strerror(pamh, r);

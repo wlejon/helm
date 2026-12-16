@@ -34,7 +34,7 @@ public:
     explicit LinuxLauncher(LauncherConfig config);
     ~LinuxLauncher() override;
 
-    MessageQueue<LaunchEvent>& events() override { return events_; }
+    MessageQueue<LaunchEvent>& events() override { return *events_; }
 
     std::shared_ptr<ProcessHandle> launch(
         const AppInfo& app,
@@ -48,7 +48,7 @@ public:
 
 private:
     LauncherConfig config_;
-    MessageQueue<LaunchEvent> events_;
+    std::shared_ptr<MessageQueue<LaunchEvent>> events_ = std::make_shared<MessageQueue<LaunchEvent>>();
     std::atomic<uint64_t> next_launch_id_{1};
 
     std::shared_ptr<ProcessHandle> launch_argv(

@@ -66,28 +66,25 @@ void parseAndFulfillScreenCast(const std::shared_ptr<QueuedScreenCastRequest>& r
     StreamList stream_list;
     ev::Persistent pStreams(ev::getProperty(val.get(), "streams"));
     if (ev::isObject(pStreams.get())) {
-        ev::Persistent pLen(ev::getProperty(pStreams.get(), "length"));
-        if (ev::isNumber(pLen.get())) {
-            uint32_t len = static_cast<uint32_t>(ev::toDouble(pLen.get()));
-            for (uint32_t i = 0; i < len; ++i) {
-                ev::Persistent item(ev::getElement(pStreams.get(), i));
-                if (ev::isNumber(item.get())) {
-                    uint32_t nid = static_cast<uint32_t>(ev::toDouble(item.get()));
-                    stream_list.push_back({nid, VariantMap{}});
-                } else if (ev::isObject(item.get())) {
-                    ev::Persistent pId(ev::getProperty(item.get(), "nodeId"));
-                    if (!ev::isNumber(pId.get())) {
-                        pId.set(ev::getProperty(item.get(), "node_id"));
+        uint32_t len = arrayLength(pStreams.get(), 1024);
+        for (uint32_t i = 0; i < len; ++i) {
+            ev::Persistent item(ev::getElement(pStreams.get(), i));
+            if (ev::isNumber(item.get())) {
+                uint32_t nid = static_cast<uint32_t>(ev::toDouble(item.get()));
+                stream_list.push_back({nid, VariantMap{}});
+            } else if (ev::isObject(item.get())) {
+                ev::Persistent pId(ev::getProperty(item.get(), "nodeId"));
+                if (!ev::isNumber(pId.get())) {
+                    pId.set(ev::getProperty(item.get(), "node_id"));
+                }
+                if (ev::isNumber(pId.get())) {
+                    uint32_t nid = static_cast<uint32_t>(ev::toDouble(pId.get()));
+                    VariantMap props;
+                    ev::Persistent pProps(ev::getProperty(item.get(), "properties"));
+                    if (ev::isObject(pProps.get())) {
+                        // Read known properties or extra
                     }
-                    if (ev::isNumber(pId.get())) {
-                        uint32_t nid = static_cast<uint32_t>(ev::toDouble(pId.get()));
-                        VariantMap props;
-                        ev::Persistent pProps(ev::getProperty(item.get(), "properties"));
-                        if (ev::isObject(pProps.get())) {
-                            // Read known properties or extra
-                        }
-                        stream_list.push_back({nid, props});
-                    }
+                    stream_list.push_back({nid, props});
                 }
             }
         }
@@ -295,8 +292,8 @@ void installScreenCastOnto(Value portalObj) {
     // bro.portal.offScreencast(handlerOrHandle) -> boolean
     portal.def("offScreencast", 1, [](Value, std::span<const Value> args) -> Value {
         ev::Persistent p0(args.size() > 0 ? args[0] : ev::undefined());
-        std::lock_guard lock(g_sc_mu);
         if (ev::isFunction(p0.get())) {
+            std::lock_guard lock(g_sc_mu);
             g_sc_handlers.erase(
                 std::remove_if(g_sc_handlers.begin(), g_sc_handlers.end(),
                                [&](const HandlerEntry& e) {
@@ -309,6 +306,7 @@ void installScreenCastOnto(Value portalObj) {
             ev::Persistent pId(ev::getProperty(p0.get(), "id"));
             if (ev::isNumber(pId.get())) {
                 uint64_t hid = static_cast<uint64_t>(ev::toDouble(pId.get()));
+                std::lock_guard lock(g_sc_mu);
                 g_sc_handlers.erase(
                     std::remove_if(g_sc_handlers.begin(), g_sc_handlers.end(),
                                    [hid](const HandlerEntry& e) { return e.id == hid; }),

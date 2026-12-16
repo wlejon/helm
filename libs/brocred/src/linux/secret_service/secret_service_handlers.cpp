@@ -96,7 +96,7 @@ int SecretServiceImpl::handle_open_session(sd_bus_message* m, sd_bus_error* ret_
     return r;
 }
 
-int SecretServiceImpl::handle_create_collection(sd_bus_message* m, sd_bus_error* /*ret_error*/) {
+int SecretServiceImpl::handle_create_collection(sd_bus_message* m, sd_bus_error* ret_error) {
     std::string label = "Collection";
 
     // Read properties a{sv}
@@ -106,11 +106,13 @@ int SecretServiceImpl::handle_create_collection(sd_bus_message* m, sd_bus_error*
             const char* prop_name = nullptr;
             sd_bus_message_read(m, "s", &prop_name);
             if (prop_name && std::strcmp(prop_name, "org.freedesktop.Secret.Collection.Label") == 0) {
-                sd_bus_message_enter_container(m, 'v', "s");
-                const char* lbl = nullptr;
-                sd_bus_message_read(m, "s", &lbl);
-                if (lbl) label = lbl;
-                sd_bus_message_exit_container(m);
+                if (sd_bus_message_enter_container(m, 'v', "s") >= 0) {
+                    const char* lbl = nullptr;
+                    if (sd_bus_message_read(m, "s", &lbl) >= 0 && lbl) label = lbl;
+                    sd_bus_message_exit_container(m);
+                } else {
+                    sd_bus_message_skip(m, "v");
+                }
             } else {
                 sd_bus_message_skip(m, "v");
             }
@@ -129,10 +131,26 @@ int SecretServiceImpl::handle_create_collection(sd_bus_message* m, sd_bus_error*
     }
 
     if (!coll) {
-        std::string id = alias_str.empty() ? "c" + std::to_string(next_collection_id_++) : alias_str;
+        std::string id;
+        for (char c : alias_str) {
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                (c >= '0' && c <= '9') || c == '_') {
+                id.push_back(c);
+            } else {
+                id.push_back('_');
+            }
+        }
+        if (id.empty()) {
+            id = "c" + std::to_string(next_collection_id_++);
+        }
         coll = create_collection(id, label, alias_str);
     } else {
         coll->set_label(label);
+    }
+
+    if (!coll) {
+        return sd_bus_error_setf(ret_error, "org.freedesktop.DBus.Error.Failed",
+                                 "Failed to create collection");
     }
 
     return sd_bus_reply_method_return(m, "oo", coll->path().c_str(), "/");
@@ -298,6 +316,8 @@ int SecretServiceImpl::handle_get_secrets(sd_bus_message* m, sd_bus_error* ret_e
         for (const auto& path : item_paths) {
             auto item = find_item(path);
             if (!item || item->is_locked()) continue;
+            auto parent_coll = find_collection(item->collection_id());
+            if (parent_coll && parent_coll->is_locked()) continue;
 
             std::vector<uint8_t> params, val;
             std::string ctype;
@@ -355,6 +375,12 @@ int SecretServiceImpl::handle_set_alias(sd_bus_message* m, sd_bus_error* /*ret_e
 
 int SecretServiceImpl::handle_collection_create_item(sd_bus_message* m, void* userdata, sd_bus_error* ret_error) {
     auto* coll = static_cast<SecretCollection*>(userdata);
+    if (!coll) {
+        return sd_bus_error_setf(ret_error, "org.freedesktop.DBus.Error.Failed", "Invalid collection");
+    }
+    if (coll->is_locked()) {
+        return sd_bus_error_setf(ret_error, "org.freedesktop.Secret.Error.IsLocked", "Collection is locked");
+    }
     std::string label = "Item";
     std::map<std::string, std::string> attributes;
 
@@ -365,22 +391,27 @@ int SecretServiceImpl::handle_collection_create_item(sd_bus_message* m, void* us
             const char* prop_name = nullptr;
             sd_bus_message_read(m, "s", &prop_name);
             if (prop_name && std::strcmp(prop_name, "org.freedesktop.Secret.Item.Label") == 0) {
-                sd_bus_message_enter_container(m, 'v', "s");
-                const char* lbl = nullptr;
-                sd_bus_message_read(m, "s", &lbl);
-                if (lbl) label = lbl;
-                sd_bus_message_exit_container(m);
-            } else if (prop_name && std::strcmp(prop_name, "org.freedesktop.Secret.Item.Attributes") == 0) {
-                sd_bus_message_enter_container(m, 'v', "a{ss}");
-                sd_bus_message_enter_container(m, 'a', "{ss}");
-                while (sd_bus_message_enter_container(m, 'e', "ss") > 0) {
-                    const char *k = nullptr, *v = nullptr;
-                    sd_bus_message_read(m, "ss", &k, &v);
-                    if (k && v) attributes[k] = v;
+                if (sd_bus_message_enter_container(m, 'v', "s") >= 0) {
+                    const char* lbl = nullptr;
+                    if (sd_bus_message_read(m, "s", &lbl) >= 0 && lbl) label = lbl;
                     sd_bus_message_exit_container(m);
+                } else {
+                    sd_bus_message_skip(m, "v");
                 }
-                sd_bus_message_exit_container(m);
-                sd_bus_message_exit_container(m);
+            } else if (prop_name && std::strcmp(prop_name, "org.freedesktop.Secret.Item.Attributes") == 0) {
+                if (sd_bus_message_enter_container(m, 'v', "a{ss}") >= 0) {
+                    if (sd_bus_message_enter_container(m, 'a', "{ss}") >= 0) {
+                        while (sd_bus_message_enter_container(m, 'e', "ss") > 0) {
+                            const char *k = nullptr, *v = nullptr;
+                            if (sd_bus_message_read(m, "ss", &k, &v) >= 0 && k && v) attributes[k] = v;
+                            sd_bus_message_exit_container(m);
+                        }
+                        sd_bus_message_exit_container(m);
+                    }
+                    sd_bus_message_exit_container(m);
+                } else {
+                    sd_bus_message_skip(m, "v");
+                }
             } else {
                 sd_bus_message_skip(m, "v");
             }
@@ -433,18 +464,27 @@ int SecretServiceImpl::handle_collection_create_item(sd_bus_message* m, void* us
 
     auto item = coll->create_or_replace_item(label, attributes, plain_secret,
                                             ctype ? ctype : "text/plain", replace != 0);
+    if (!item) {
+        return sd_bus_error_setf(ret_error, "org.freedesktop.DBus.Error.Failed", "Failed to create item");
+    }
 
     return sd_bus_reply_method_return(m, "oo", item->path().c_str(), "/");
 }
 
-int SecretServiceImpl::handle_collection_delete(sd_bus_message* m, void* userdata, sd_bus_error* /*ret_error*/) {
+int SecretServiceImpl::handle_collection_delete(sd_bus_message* m, void* userdata, sd_bus_error* ret_error) {
     auto* coll = static_cast<SecretCollection*>(userdata);
+    if (!coll) {
+        return sd_bus_error_setf(ret_error, "org.freedesktop.DBus.Error.Failed", "Invalid collection");
+    }
     delete_collection(coll->path());
     return sd_bus_reply_method_return(m, "o", "/");
 }
 
-int SecretServiceImpl::handle_collection_search_items(sd_bus_message* m, void* userdata, sd_bus_error* /*ret_error*/) {
+int SecretServiceImpl::handle_collection_search_items(sd_bus_message* m, void* userdata, sd_bus_error* ret_error) {
     auto* coll = static_cast<SecretCollection*>(userdata);
+    if (!coll) {
+        return sd_bus_error_setf(ret_error, "org.freedesktop.DBus.Error.Failed", "Invalid collection");
+    }
     std::map<std::string, std::string> search_attrs;
     int r = sd_bus_message_enter_container(m, 'a', "{ss}");
     if (r >= 0) {
@@ -477,7 +517,11 @@ int SecretServiceImpl::handle_collection_search_items(sd_bus_message* m, void* u
 
 int SecretServiceImpl::handle_item_get_secret(sd_bus_message* m, void* userdata, sd_bus_error* ret_error) {
     auto* item = static_cast<SecretItem*>(userdata);
-    if (item->is_locked()) {
+    if (!item) {
+        return sd_bus_error_setf(ret_error, "org.freedesktop.DBus.Error.Failed", "Invalid item");
+    }
+    auto parent_coll = find_collection(item->collection_id());
+    if (item->is_locked() || (parent_coll && parent_coll->is_locked())) {
         return sd_bus_error_setf(ret_error, "org.freedesktop.Secret.Error.IsLocked", "Item is locked");
     }
 
@@ -509,7 +553,11 @@ int SecretServiceImpl::handle_item_get_secret(sd_bus_message* m, void* userdata,
 
 int SecretServiceImpl::handle_item_set_secret(sd_bus_message* m, void* userdata, sd_bus_error* ret_error) {
     auto* item = static_cast<SecretItem*>(userdata);
-    if (item->is_locked()) {
+    if (!item) {
+        return sd_bus_error_setf(ret_error, "org.freedesktop.DBus.Error.Failed", "Invalid item");
+    }
+    auto parent_coll = find_collection(item->collection_id());
+    if (item->is_locked() || (parent_coll && parent_coll->is_locked())) {
         return sd_bus_error_setf(ret_error, "org.freedesktop.Secret.Error.IsLocked", "Item is locked");
     }
 
@@ -557,9 +605,15 @@ int SecretServiceImpl::handle_item_set_secret(sd_bus_message* m, void* userdata,
     return sd_bus_reply_method_return(m, "");
 }
 
-int SecretServiceImpl::handle_item_delete(sd_bus_message* m, void* userdata, sd_bus_error* /*ret_error*/) {
+int SecretServiceImpl::handle_item_delete(sd_bus_message* m, void* userdata, sd_bus_error* ret_error) {
     auto* item = static_cast<SecretItem*>(userdata);
+    if (!item) {
+        return sd_bus_error_setf(ret_error, "org.freedesktop.DBus.Error.Failed", "Invalid item");
+    }
     auto coll = find_collection(item->collection_id());
+    if (item->is_locked() || (coll && coll->is_locked())) {
+        return sd_bus_error_setf(ret_error, "org.freedesktop.Secret.Error.IsLocked", "Item is locked");
+    }
     if (coll) {
         coll->delete_item(item->id());
     }

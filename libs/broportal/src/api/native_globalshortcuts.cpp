@@ -91,10 +91,7 @@ ShortcutList parseShortcutListFromJs(Value arrVal, const ShortcutList& fallback_
     ShortcutList out;
     ev::Persistent arr(arrVal);
     if (!ev::isObject(arr.get())) return out;
-    ev::Persistent pLen(ev::getProperty(arr.get(), "length"));
-    if (!ev::isNumber(pLen.get())) return out;
-
-    uint32_t len = static_cast<uint32_t>(ev::toDouble(pLen.get()));
+    uint32_t len = arrayLength(arr.get(), 4096);
     for (uint32_t i = 0; i < len; ++i) {
         ev::Persistent item(ev::getElement(arr.get(), i));
         if (!ev::isObject(item.get())) continue;
@@ -654,8 +651,8 @@ void installGlobalShortcutsOnto(Value portalObj) {
     // bro.portal.offBindShortcuts(handlerOrHandle) -> boolean
     portal.def("offBindShortcuts", 1, [](Value, std::span<const Value> args) -> Value {
         ev::Persistent p0(args.size() > 0 ? args[0] : ev::undefined());
-        std::lock_guard lock(g_gs_mu);
         if (ev::isFunction(p0.get())) {
+            std::lock_guard lock(g_gs_mu);
             g_bind_handlers.erase(
                 std::remove_if(g_bind_handlers.begin(), g_bind_handlers.end(),
                                [&](const HandlerEntry& e) {
@@ -668,6 +665,7 @@ void installGlobalShortcutsOnto(Value portalObj) {
             ev::Persistent pId(ev::getProperty(p0.get(), "id"));
             if (ev::isNumber(pId.get())) {
                 uint64_t hid = static_cast<uint64_t>(ev::toDouble(pId.get()));
+                std::lock_guard lock(g_gs_mu);
                 g_bind_handlers.erase(
                     std::remove_if(g_bind_handlers.begin(), g_bind_handlers.end(),
                                    [hid](const HandlerEntry& e) { return e.id == hid; }),
@@ -727,11 +725,21 @@ void installGlobalShortcutsOnto(Value portalObj) {
     // bro.portal.offListShortcuts(handlerOrHandle) -> boolean
     portal.def("offListShortcuts", 1, [](Value, std::span<const Value> args) -> Value {
         ev::Persistent p0(args.size() > 0 ? args[0] : ev::undefined());
+        const bool isFn = ev::isFunction(p0.get());
+        bool hasId = false;
+        uint64_t hid = 0;
+        if (!isFn && ev::isObject(p0.get())) {
+            ev::Persistent pId(ev::getProperty(p0.get(), "id"));
+            if (ev::isNumber(pId.get())) {
+                hid = static_cast<uint64_t>(ev::toDouble(pId.get()));
+                hasId = true;
+            }
+        }
         bool removed = false;
         bool empty = false;
-        {
+        if (isFn || hasId) {
             std::lock_guard lock(g_gs_mu);
-            if (ev::isFunction(p0.get())) {
+            if (isFn) {
                 g_list_handlers.erase(
                     std::remove_if(g_list_handlers.begin(), g_list_handlers.end(),
                                    [&](const HandlerEntry& e) {
@@ -739,16 +747,12 @@ void installGlobalShortcutsOnto(Value portalObj) {
                                    }),
                     g_list_handlers.end());
                 removed = true;
-            } else if (ev::isObject(p0.get())) {
-                ev::Persistent pId(ev::getProperty(p0.get(), "id"));
-                if (ev::isNumber(pId.get())) {
-                    uint64_t hid = static_cast<uint64_t>(ev::toDouble(pId.get()));
-                    g_list_handlers.erase(
-                        std::remove_if(g_list_handlers.begin(), g_list_handlers.end(),
-                                       [hid](const HandlerEntry& e) { return e.id == hid; }),
-                        g_list_handlers.end());
-                    removed = true;
-                }
+            } else {
+                g_list_handlers.erase(
+                    std::remove_if(g_list_handlers.begin(), g_list_handlers.end(),
+                                   [hid](const HandlerEntry& e) { return e.id == hid; }),
+                    g_list_handlers.end());
+                removed = true;
             }
             empty = g_list_handlers.empty();
         }
@@ -807,11 +811,21 @@ void installGlobalShortcutsOnto(Value portalObj) {
     // bro.portal.offConfigureShortcuts(handlerOrHandle) -> boolean
     portal.def("offConfigureShortcuts", 1, [](Value, std::span<const Value> args) -> Value {
         ev::Persistent p0(args.size() > 0 ? args[0] : ev::undefined());
+        const bool isFn = ev::isFunction(p0.get());
+        bool hasId = false;
+        uint64_t hid = 0;
+        if (!isFn && ev::isObject(p0.get())) {
+            ev::Persistent pId(ev::getProperty(p0.get(), "id"));
+            if (ev::isNumber(pId.get())) {
+                hid = static_cast<uint64_t>(ev::toDouble(pId.get()));
+                hasId = true;
+            }
+        }
         bool removed = false;
         bool empty = false;
-        {
+        if (isFn || hasId) {
             std::lock_guard lock(g_gs_mu);
-            if (ev::isFunction(p0.get())) {
+            if (isFn) {
                 g_cfg_handlers.erase(
                     std::remove_if(g_cfg_handlers.begin(), g_cfg_handlers.end(),
                                    [&](const HandlerEntry& e) {
@@ -819,16 +833,12 @@ void installGlobalShortcutsOnto(Value portalObj) {
                                    }),
                     g_cfg_handlers.end());
                 removed = true;
-            } else if (ev::isObject(p0.get())) {
-                ev::Persistent pId(ev::getProperty(p0.get(), "id"));
-                if (ev::isNumber(pId.get())) {
-                    uint64_t hid = static_cast<uint64_t>(ev::toDouble(pId.get()));
-                    g_cfg_handlers.erase(
-                        std::remove_if(g_cfg_handlers.begin(), g_cfg_handlers.end(),
-                                       [hid](const HandlerEntry& e) { return e.id == hid; }),
-                        g_cfg_handlers.end());
-                    removed = true;
-                }
+            } else {
+                g_cfg_handlers.erase(
+                    std::remove_if(g_cfg_handlers.begin(), g_cfg_handlers.end(),
+                                   [hid](const HandlerEntry& e) { return e.id == hid; }),
+                    g_cfg_handlers.end());
+                removed = true;
             }
             empty = g_cfg_handlers.empty();
         }

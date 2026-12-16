@@ -428,9 +428,9 @@ public:
             std::lock_guard<std::mutex> lock(mu_);
             id = next_id_++;
             raw->id = id;
+            raw->thread = std::thread([this, raw] { run_follow(*raw); });
             follows_[id] = std::move(f);
         }
-        raw->thread = std::thread([this, raw] { run_follow(*raw); });
         return id;
     }
 

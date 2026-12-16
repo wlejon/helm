@@ -146,9 +146,10 @@ bool FileKeystore::load_from_disk() {
 
         for (size_t i = 0; i < attr_count; ++i) {
             std::string k_b64, v_b64;
-            if (iss >> k_b64 >> v_b64) {
-                cred.attributes[base64_decode(k_b64)] = base64_decode(v_b64);
+            if (!(iss >> k_b64 >> v_b64)) {
+                break;
             }
+            cred.attributes[base64_decode(k_b64)] = base64_decode(v_b64);
         }
 
         auto key = std::make_pair(cred.service, cred.account);

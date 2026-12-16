@@ -146,8 +146,8 @@ Value registerHandlerList(std::vector<HandlerEntry>& list, Value fnVal) {
 
 Value unregisterFromHandlerList(std::vector<HandlerEntry>& list, Value arg) {
     ev::Persistent p0(arg);
-    std::lock_guard lock(g_inh_mu);
     if (ev::isFunction(p0.get())) {
+        std::lock_guard lock(g_inh_mu);
         list.erase(
             std::remove_if(list.begin(), list.end(),
                            [&](const HandlerEntry& e) {
@@ -160,6 +160,7 @@ Value unregisterFromHandlerList(std::vector<HandlerEntry>& list, Value arg) {
         ev::Persistent pId(ev::getProperty(p0.get(), "id"));
         if (ev::isNumber(pId.get())) {
             uint64_t hid = static_cast<uint64_t>(ev::toDouble(pId.get()));
+            std::lock_guard lock(g_inh_mu);
             list.erase(
                 std::remove_if(list.begin(), list.end(),
                                [hid](const HandlerEntry& e) { return e.id == hid; }),

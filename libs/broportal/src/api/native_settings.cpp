@@ -196,7 +196,7 @@ bool jsToVariant(const std::string& ns, const std::string& key, Value val, Varia
         }
         ev::Persistent pLen(ev::getProperty(p.get(), "length"));
         if (ev::isNumber(pLen.get())) {
-            uint32_t len = static_cast<uint32_t>(ev::toDouble(pLen.get()));
+            uint32_t len = arrayLength(p.get(), 4096);
             std::vector<std::string> strs;
             for (uint32_t i = 0; i < len; ++i) {
                 ev::Persistent elem(ev::getElement(p.get(), i));
@@ -420,14 +420,11 @@ void installSettingsOnto(Value portalObj) {
             if (ev::isString(p0.get())) {
                 namespaces.push_back(ev::toUtf8(p0.get()));
             } else if (ev::isObject(p0.get())) {
-                ev::Persistent pLen(ev::getProperty(p0.get(), "length"));
-                if (ev::isNumber(pLen.get())) {
-                    uint32_t len = static_cast<uint32_t>(ev::toDouble(pLen.get()));
-                    for (uint32_t i = 0; i < len; ++i) {
-                        ev::Persistent elem(ev::getElement(p0.get(), i));
-                        if (ev::isString(elem.get())) {
-                            namespaces.push_back(ev::toUtf8(elem.get()));
-                        }
+                uint32_t len = arrayLength(p0.get(), 1024);
+                for (uint32_t i = 0; i < len; ++i) {
+                    ev::Persistent elem(ev::getElement(p0.get(), i));
+                    if (ev::isString(elem.get())) {
+                        namespaces.push_back(ev::toUtf8(elem.get()));
                     }
                 }
             }
@@ -503,8 +500,8 @@ void installSettingsOnto(Value portalObj) {
     // bro.portal.offSettingChanged(handlerOrHandle) -> boolean
     portal.def("offSettingChanged", 1, [](Value, std::span<const Value> args) -> Value {
         ev::Persistent p0(args.size() > 0 ? args[0] : ev::undefined());
-        std::lock_guard lock(g_set_mu);
         if (ev::isFunction(p0.get())) {
+            std::lock_guard lock(g_set_mu);
             g_set_handlers.erase(
                 std::remove_if(g_set_handlers.begin(), g_set_handlers.end(),
                                [&](const HandlerEntry& e) {
@@ -517,6 +514,7 @@ void installSettingsOnto(Value portalObj) {
             ev::Persistent pId(ev::getProperty(p0.get(), "id"));
             if (ev::isNumber(pId.get())) {
                 uint64_t hid = static_cast<uint64_t>(ev::toDouble(pId.get()));
+                std::lock_guard lock(g_set_mu);
                 g_set_handlers.erase(
                     std::remove_if(g_set_handlers.begin(), g_set_handlers.end(),
                                    [hid](const HandlerEntry& e) { return e.id == hid; }),

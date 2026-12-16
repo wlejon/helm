@@ -133,8 +133,10 @@ std::vector<fs::path> mount_points() {
         std::string dev, mnt, type;
         if (!(ss >> dev >> mnt >> type) || pseudo.count(type)) continue;
         std::string decoded; // octal escapes: \040 space, \011 tab, \012 newline, \134 backslash
+        auto is_oct = [](char c) { return c >= '0' && c <= '7'; };
         for (size_t i = 0; i < mnt.size(); ++i) {
-            if (mnt[i] == '\\' && i + 3 < mnt.size()) {
+            if (mnt[i] == '\\' && i + 3 < mnt.size() &&
+                is_oct(mnt[i + 1]) && is_oct(mnt[i + 2]) && is_oct(mnt[i + 3])) {
                 decoded.push_back(static_cast<char>(std::stoi(mnt.substr(i + 1, 3), nullptr, 8)));
                 i += 3;
             } else {

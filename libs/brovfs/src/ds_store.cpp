@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <fstream>
 #include <iterator>
+#include <unordered_set>
 
 namespace bro::vfs::detail {
 
@@ -146,6 +147,8 @@ private:
     }
 
     bool record(Reader& r, std::vector<DsRecord>& out) {
+        constexpr size_t kMaxRecords = 65536;
+        if (out.size() >= kMaxRecords) return false;
         DsRecord rec;
         uint32_t nlen = 0;
         if (!r.u32(nlen) || !r.utf16(nlen, rec.item) || !r.bytes(4, rec.code) || !r.bytes(4, rec.type)) return false;
@@ -168,12 +171,14 @@ private:
     }
 
     bool node(uint32_t id, int depth, std::vector<DsRecord>& out) {
+        constexpr size_t kMaxRecords = 65536;
         if (depth > 32) return false;
+        if (!visited_.insert(id).second) return false;
         size_t b = 0, e = 0;
         if (!block(id, b, e)) return false;
         Reader r(d_, b, e);
         uint32_t p = 0, count = 0;
-        if (!r.u32(p) || !r.u32(count)) return false;
+        if (!r.u32(p) || !r.u32(count) || count > kMaxRecords) return false;
         for (uint32_t i = 0; i < count; ++i) {
             if (p != 0) {
                 uint32_t child = 0;
@@ -186,6 +191,7 @@ private:
 
     const std::vector<unsigned char>& d_;
     std::vector<uint32_t> addrs_;
+    std::unordered_set<uint32_t> visited_;
 };
 
 } // namespace

@@ -50,12 +50,13 @@ void installMiscOnto(Value vfsObj) {
         auto vols = std::make_shared<std::vector<bro::vfs::VolumeInfo>>();
         job->run = [vols] { *vols = bro::vfs::list_volumes(); };
         job->settle = [vols](Value pVal) {
+            ev::Persistent p(pVal);
             ev::Persistent arr(ev::makeArray(static_cast<uint32_t>(vols->size())));
             for (size_t i = 0; i < vols->size(); ++i) {
                 ev::Persistent itemVal(volumeInfoToJs((*vols)[i]));
                 arr.set(ev::setElement(arr.get(), static_cast<uint32_t>(i), itemVal.get()));
             }
-            ev::resolvePromise(pVal, arr.get());
+            ev::resolvePromise(p.get(), arr.get());
         };
         job->worker = std::thread([job] {
             try {

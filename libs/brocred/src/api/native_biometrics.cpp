@@ -109,13 +109,13 @@ void installBiometricsOnto(Value credObj) {
 
     // bro.cred.startBiometricAuth(reason?) -> Promise<{ success, method, availability, status, details, cancelled?, error? }>
     cred.def("startBiometricAuth", 0, [](Value, std::span<const Value> args) -> Value {
-        ev::Persistent promise(ev::createPromise());
-
         std::string reason = "Authenticate";
         if (!args.empty() && ev::isString(args[0])) {
             std::string s = ev::toUtf8(args[0]);
             if (!s.empty()) reason = std::move(s);
         }
+
+        ev::Persistent promise(ev::createPromise());
 
         auto item = std::make_shared<PendingBioAuth>();
         item->promise.set(promise.get());

@@ -12,9 +12,11 @@
 
 #ifndef _WIN32
 #include <fcntl.h>
+#include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+extern char** environ;
 #endif
 
 namespace broapps::linux_backend {
@@ -36,8 +38,35 @@ std::string sanitize_unit_name(std::string_view name) {
 }
 
 #ifndef _WIN32
+void close_fds_from_3(int keep_fd) {
+#ifdef SYS_close_range
+    bool ok = true;
+    if (keep_fd > 3) {
+        if (::syscall(SYS_close_range, 3u, static_cast<unsigned int>(keep_fd - 1), 0u) != 0) {
+            ok = false;
+        }
+    }
+    if (ok) {
+        unsigned int start = (keep_fd >= 3) ? static_cast<unsigned int>(keep_fd + 1) : 3u;
+        if (::syscall(SYS_close_range, start, ~0u, 0u) == 0) {
+            return;
+        }
+    }
+#endif
+    long max_fd = ::sysconf(_SC_OPEN_MAX);
+    if (max_fd < 0 || max_fd > 65536) max_fd = 65536;
+    for (int fd = 3; fd < static_cast<int>(max_fd); ++fd) {
+        if (fd != keep_fd) ::close(fd);
+    }
+}
+
 int run_quiet_command(std::vector<std::string> args) {
     if (args.empty()) return -1;
+    std::vector<char*> argv;
+    argv.reserve(args.size() + 1);
+    for (auto& a : args) argv.push_back(a.data());
+    argv.push_back(nullptr);
+
     pid_t pid = ::fork();
     if (pid < 0) return -1;
     if (pid == 0) {
@@ -48,10 +77,7 @@ int run_quiet_command(std::vector<std::string> args) {
             ::dup2(devnull, STDERR_FILENO);
             if (devnull > STDERR_FILENO) ::close(devnull);
         }
-        std::vector<char*> argv;
-        argv.reserve(args.size() + 1);
-        for (auto& a : args) argv.push_back(a.data());
-        argv.push_back(nullptr);
+        close_fds_from_3(-1);
         ::execvp(argv[0], argv.data());
         ::_exit(127);
     }
@@ -178,7 +204,7 @@ std::shared_ptr<ProcessHandle> LinuxLauncher::launch(
     auto argv = expand_exec(app, scope);
     if (argv.empty()) {
         uint64_t lid = next_launch_id_++;
-        events_.push(AppFailed{lid, app.id, "Empty command line or invalid desktop entry", std::chrono::system_clock::now()});
+        events_->push(AppFailed{lid, app.id, "Empty command line or invalid desktop entry", std::chrono::system_clock::now()});
         auto h = std::make_shared<LinuxProcessHandle>(lid, 0, "", false);
         h->notify_exited(127);
         return h;
@@ -251,10 +277,47 @@ std::shared_ptr<ProcessHandle> LinuxLauncher::launch_argv(
         final_argv = std::move(sysd_argv);
     }
 
+    // Build execv argv and envp before fork() (no heap allocation / setenv in child).
+    std::vector<char*> c_argv;
+    c_argv.reserve(final_argv.size() + 1);
+    for (auto& s : final_argv) {
+        c_argv.push_back(s.data());
+    }
+    c_argv.push_back(nullptr);
+
+    std::vector<std::string> env_storage;
+    std::vector<char*> c_envp;
+    const bool has_custom_env = !scope.environment.empty();
+    if (has_custom_env) {
+        if (::environ) {
+            for (char** e = ::environ; *e; ++e) {
+                std::string_view entry(*e);
+                size_t eq = entry.find('=');
+                std::string_view key = (eq != std::string_view::npos) ? entry.substr(0, eq) : entry;
+                bool overridden = false;
+                for (const auto& [k, _] : scope.environment) {
+                    if (k == key) { overridden = true; break; }
+                }
+                if (!overridden) {
+                    env_storage.emplace_back(*e);
+                }
+            }
+        }
+        for (const auto& [k, v] : scope.environment) {
+            env_storage.push_back(k + "=" + v);
+        }
+        c_envp.reserve(env_storage.size() + 1);
+        for (auto& s : env_storage) {
+            c_envp.push_back(s.data());
+        }
+        c_envp.push_back(nullptr);
+    }
+    const char* workdir = scope.working_directory.empty() ? nullptr : scope.working_directory.c_str();
+
     // Set up pipe to detect exec failures
     int pipefd[2];
     if (pipe2(pipefd, O_CLOEXEC) < 0) {
-        events_.push(AppFailed{lid, app_id, std::strerror(errno), std::chrono::system_clock::now()});
+        events_->push(AppFailed{lid, app_id, std::strerror(errno), std::chrono::system_clock::now()});
         auto h = std::make_shared<LinuxProcessHandle>(lid, 0, scope_id, use_systemd);
         h->notify_exited(127);
         return h;
@@ -264,15 +327,23 @@ std::shared_ptr<ProcessHandle> LinuxLauncher::launch_argv(
     if (pid < 0) {
         close(pipefd[0]);
         close(pipefd[1]);
-        events_.push(AppFailed{lid, app_id, std::strerror(errno), std::chrono::system_clock::now()});
+        events_->push(AppFailed{lid, app_id, std::strerror(errno), std::chrono::system_clock::now()});
         auto h = std::make_shared<LinuxProcessHandle>(lid, 0, scope_id, use_systemd);
         h->notify_exited(127);
         return h;
     }
 
     if (pid == 0) {
-        // Child process
+        // Child process (async-signal-safe only)
         close(pipefd[0]);
+        int err_fd = pipefd[1];
+        if (err_fd < 3) {
+            int moved = ::fcntl(err_fd, F_DUPFD_CLOEXEC, 3);
+            if (moved >= 0) {
+                ::close(err_fd);
+                err_fd = moved;
+            }
+        }
 
         // Create new process group
         setpgid(0, 0);
@@ -289,32 +360,24 @@ std::shared_ptr<ProcessHandle> LinuxLauncher::launch_argv(
         }
 
         // Apply working directory
-        if (!scope.working_directory.empty()) {
-            if (chdir(scope.working_directory.c_str()) != 0) {
+        if (workdir) {
+            if (chdir(workdir) != 0) {
                 // Warning/ignored
             }
         }
 
-        // Apply environment variables
-        for (const auto& [k, v] : scope.environment) {
-            setenv(k.c_str(), v.c_str(), 1);
-        }
+        close_fds_from_3(err_fd);
 
-        // Prepare execv arguments
-        std::vector<char*> c_argv;
-        c_argv.reserve(final_argv.size() + 1);
-        for (auto& s : final_argv) {
-            c_argv.push_back(s.data());
+        if (has_custom_env) {
+            ::environ = c_envp.data();
         }
-        c_argv.push_back(nullptr);
-
         execvp(c_argv[0], c_argv.data());
 
         // If execvp failed:
         int err = errno;
-        ssize_t written = write(pipefd[1], &err, sizeof(err));
+        ssize_t written = write(err_fd, &err, sizeof(err));
         (void)written;
-        close(pipefd[1]);
+        close(err_fd);
         _exit(127);
     }
 
@@ -330,7 +393,7 @@ std::shared_ptr<ProcessHandle> LinuxLauncher::launch_argv(
         waitpid(pid, nullptr, 0);
         std::string err_msg = "exec failed: ";
         err_msg += std::strerror(child_err);
-        events_.push(AppFailed{lid, app_id, err_msg, std::chrono::system_clock::now()});
+        events_->push(AppFailed{lid, app_id, err_msg, std::chrono::system_clock::now()});
         auto h = std::make_shared<LinuxProcessHandle>(lid, 0, scope_id, use_systemd);
         h->notify_exited(127);
         return h;
@@ -338,7 +401,7 @@ std::shared_ptr<ProcessHandle> LinuxLauncher::launch_argv(
 
     auto handle = std::make_shared<LinuxProcessHandle>(lid, pid, scope_id, use_systemd);
 
-    events_.push(AppStarted{
+    events_->push(AppStarted{
         lid,
         app_id,
         static_cast<int64_t>(pid),
@@ -346,8 +409,9 @@ std::shared_ptr<ProcessHandle> LinuxLauncher::launch_argv(
         std::chrono::system_clock::now()
     });
 
-    // Start background monitoring thread
-    std::thread([this, handle, lid, app_id, pid]() {
+    // Start background monitoring thread (shares events_ to avoid UAF if launcher is destroyed)
+    auto events = events_;
+    std::thread([events = std::move(events), handle, lid, app_id, pid]() {
         int status = 0;
         pid_t res = waitpid(pid, &status, 0);
         if (res > 0) {
@@ -365,7 +429,7 @@ std::shared_ptr<ProcessHandle> LinuxLauncher::launch_argv(
                 sig_name = desc ? desc : ("Signal " + std::to_string(sig));
             }
 
-            events_.push(AppExited{
+            events->push(AppExited{
                 lid,
                 app_id,
                 static_cast<int64_t>(pid),
@@ -384,7 +448,7 @@ std::shared_ptr<ProcessHandle> LinuxLauncher::launch_argv(
     (void)argv;
     (void)scope;
     (void)is_terminal;
-    events_.push(AppFailed{lid, app_id, "LinuxLauncher not supported on Windows", std::chrono::system_clock::now()});
+    events_->push(AppFailed{lid, app_id, "LinuxLauncher not supported on Windows", std::chrono::system_clock::now()});
     auto h = std::make_shared<LinuxProcessHandle>(lid, 0, "", false);
     h->notify_exited(1);
     return h;

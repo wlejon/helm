@@ -309,8 +309,8 @@ void installOpenUriOnto(Value portalObj) {
     // bro.portal.offOpenUri(handlerOrHandle) -> boolean
     portal.def("offOpenUri", 1, [](Value, std::span<const Value> args) -> Value {
         ev::Persistent p0(args.size() > 0 ? args[0] : ev::undefined());
-        std::lock_guard lock(g_uri_mu);
         if (ev::isFunction(p0.get())) {
+            std::lock_guard lock(g_uri_mu);
             g_uri_handlers.erase(
                 std::remove_if(g_uri_handlers.begin(), g_uri_handlers.end(),
                                [&](const HandlerEntry& e) {
@@ -323,6 +323,7 @@ void installOpenUriOnto(Value portalObj) {
             ev::Persistent pId(ev::getProperty(p0.get(), "id"));
             if (ev::isNumber(pId.get())) {
                 uint64_t hid = static_cast<uint64_t>(ev::toDouble(pId.get()));
+                std::lock_guard lock(g_uri_mu);
                 g_uri_handlers.erase(
                     std::remove_if(g_uri_handlers.begin(), g_uri_handlers.end(),
                                    [hid](const HandlerEntry& e) { return e.id == hid; }),

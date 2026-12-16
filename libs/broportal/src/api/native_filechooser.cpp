@@ -66,14 +66,11 @@ void parseAndFulfill(const std::shared_ptr<QueuedFileChooserRequest>& req, Value
     std::vector<std::string> uris;
     ev::Persistent pUris(ev::getProperty(val.get(), "uris"));
     if (ev::isObject(pUris.get())) {
-        ev::Persistent pLen(ev::getProperty(pUris.get(), "length"));
-        if (ev::isNumber(pLen.get())) {
-            uint32_t len = static_cast<uint32_t>(ev::toDouble(pLen.get()));
-            for (uint32_t i = 0; i < len; ++i) {
-                ev::Persistent elem(ev::getElement(pUris.get(), i));
-                if (ev::isString(elem.get())) {
-                    uris.push_back(ev::toUtf8(elem.get()));
-                }
+        uint32_t len = arrayLength(pUris.get(), 4096);
+        for (uint32_t i = 0; i < len; ++i) {
+            ev::Persistent elem(ev::getElement(pUris.get(), i));
+            if (ev::isString(elem.get())) {
+                uris.push_back(ev::toUtf8(elem.get()));
             }
         }
     } else if (ev::isString(pUris.get())) {
@@ -294,8 +291,8 @@ void installFileChooserOnto(Value portalObj) {
     // bro.portal.offFileChooser(handlerOrHandle) -> boolean
     portal.def("offFileChooser", 1, [](Value, std::span<const Value> args) -> Value {
         ev::Persistent p0(args.size() > 0 ? args[0] : ev::undefined());
-        std::lock_guard lock(g_fc_mu);
         if (ev::isFunction(p0.get())) {
+            std::lock_guard lock(g_fc_mu);
             g_fc_handlers.erase(
                 std::remove_if(g_fc_handlers.begin(), g_fc_handlers.end(),
                                [&](const HandlerEntry& e) {
@@ -308,6 +305,7 @@ void installFileChooserOnto(Value portalObj) {
             ev::Persistent pId(ev::getProperty(p0.get(), "id"));
             if (ev::isNumber(pId.get())) {
                 uint64_t hid = static_cast<uint64_t>(ev::toDouble(pId.get()));
+                std::lock_guard lock(g_fc_mu);
                 g_fc_handlers.erase(
                     std::remove_if(g_fc_handlers.begin(), g_fc_handlers.end(),
                                    [hid](const HandlerEntry& e) { return e.id == hid; }),

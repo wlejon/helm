@@ -117,13 +117,16 @@ void runPathGateTests(const fs::path& tmp) {
     CHECK_EQ(syncJs("bro.thumb.recordFailure(" + q(denied) + ")"), refusal(denied));
     CHECK_EQ(syncJs("bro.thumb.hasFailed(" + q(allowed) + ")"), std::string("ok:false"));
 
-    // The cache is brothumb's own: dropping an entry and naming a thumbnail's
-    // path read no source and ask nothing.
-    const int beforeCache = calls.load();
-    CHECK_EQ(syncJs("typeof bro.thumb.invalidate(" + q(denied) + ")"), std::string("ok:boolean"));
-    CHECK_EQ(syncJs("typeof bro.thumb.clearFailure(" + q(denied) + ")"), std::string("ok:boolean"));
+    // Cache mutation operations also consult the gate; naming a thumbnail's
+    // path reads no source and asks nothing.
+    CHECK_EQ(syncJs("bro.thumb.invalidate(" + q(denied) + ")"), refusal(denied));
+    CHECK_EQ(syncJs("typeof bro.thumb.invalidate(" + q(allowed) + ")"), std::string("ok:boolean"));
+    CHECK_EQ(syncJs("bro.thumb.clearFailure(" + q(denied) + ")"), refusal(denied));
+    CHECK_EQ(syncJs("typeof bro.thumb.clearFailure(" + q(allowed) + ")"), std::string("ok:boolean"));
+    CHECK_EQ(syncJs("bro.thumb.clearCache(" + q(denied) + ")"), refusal(denied));
+    const int beforePath = calls.load();
     CHECK_EQ(syncJs("typeof bro.thumb.getThumbnailPath(" + q(denied) + ")"), std::string("ok:string"));
-    CHECK_EQ(calls.load(), beforeCache);
+    CHECK_EQ(calls.load(), beforePath);
 
     // With the gate removed, nothing asks and everything works as before.
     ev::setAccessGate(nullptr);

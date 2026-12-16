@@ -409,19 +409,32 @@ std::shared_ptr<Request> PortalBackend::create_request(
     const std::string& app_id) {
     if (!bus_ || handle.path.empty()) return nullptr;
 
-    auto req = std::make_shared<Request>(*this, handle, app_id);
     std::string path_str = handle.path;
+    {
+        std::lock_guard<std::mutex> lock(req_mutex_);
+        if (requests_.find(path_str) != requests_.end()) {
+            return nullptr;
+        }
+    }
+
+    auto req = std::make_shared<Request>(*this, handle, app_id);
 
     {
         std::lock_guard<std::mutex> lock(req_mutex_);
-        requests_[path_str] = req;
+        auto [it, inserted] = requests_.try_emplace(path_str, req);
+        if (!inserted) {
+            return nullptr;
+        }
     }
     events_.push(PortalEvent{PortalEvent::Kind::RequestCreated, handle, app_id});
 
-    req->set_close_callback([this, path_str](Request&) {
+    req->set_close_callback([this, path_str, raw = req.get()](Request&) {
         {
             std::lock_guard<std::mutex> lock(req_mutex_);
-            requests_.erase(path_str);
+            auto it = requests_.find(path_str);
+            if (it != requests_.end() && it->second.get() == raw) {
+                requests_.erase(it);
+            }
         }
         events_.push(PortalEvent{PortalEvent::Kind::RequestClosed, ObjectPath{path_str}, ""});
     });
@@ -459,19 +472,32 @@ std::shared_ptr<Session> PortalBackend::create_session(
     SessionType type) {
     if (!bus_ || session_handle.path.empty()) return nullptr;
 
-    auto sess = std::make_shared<Session>(*this, session_handle, app_id, type);
     std::string path_str = session_handle.path;
+    {
+        std::lock_guard<std::mutex> lock(sess_mutex_);
+        if (sessions_.find(path_str) != sessions_.end()) {
+            return nullptr;
+        }
+    }
+
+    auto sess = std::make_shared<Session>(*this, session_handle, app_id, type);
 
     {
         std::lock_guard<std::mutex> lock(sess_mutex_);
-        sessions_[path_str] = sess;
+        auto [it, inserted] = sessions_.try_emplace(path_str, sess);
+        if (!inserted) {
+            return nullptr;
+        }
     }
     events_.push(PortalEvent{PortalEvent::Kind::SessionCreated, session_handle, app_id});
 
-    sess->set_close_callback([this, path_str](Session&) {
+    sess->set_close_callback([this, path_str, raw = sess.get()](Session&) {
         {
             std::lock_guard<std::mutex> lock(sess_mutex_);
-            sessions_.erase(path_str);
+            auto it = sessions_.find(path_str);
+            if (it != sessions_.end() && it->second.get() == raw) {
+                sessions_.erase(it);
+            }
         }
         events_.push(PortalEvent{PortalEvent::Kind::SessionClosed, ObjectPath{path_str}, ""});
     });

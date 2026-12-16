@@ -31,10 +31,18 @@ static void test_polkit_agent_dbus_wire_protocol() {
     opts.object_path = "/org/freedesktop/PolicyKit1/AuthenticationAgent";
     opts.register_with_authority = false;
 
-    auto agent = PolkitAgent::create(opts, [&](const PolkitAuthRequest& req) -> PolkitAuthResponse {
+    std::unique_ptr<PolkitAgent> agent;
+    agent = PolkitAgent::create(opts, [&](const PolkitAuthRequest& req) -> PolkitAuthResponse {
         ++handler_calls;
         if (req.action_id == "test.action.cancel") {
             return PolkitAuthResponse::cancel("Cancelled by user prompt");
+        }
+        if (req.action_id == "test.action.cancel_in_flight") {
+            agent->handle_cancel_authentication(req.cookie);
+            if (!req.identities.empty()) {
+                return PolkitAuthResponse::ok(req.identities.front());
+            }
+            return PolkitAuthResponse::fail("No identities");
         }
         if (req.action_id == "test.action.fail") {
             return PolkitAuthResponse::fail("Invalid credentials");
@@ -177,9 +185,9 @@ static void test_polkit_agent_dbus_wire_protocol() {
     sd_bus_error_free(&err);
 
     // =========================================================================
-    // Test 4: CancelAuthentication on active session
+    // Test 4: CancelAuthentication ignores unknown cookies & cancels active sessions
     // =========================================================================
-    // First cancel cookie_444
+    // Unknown cancel cookie is ignored (does not poison future sessions)
     r = sd_bus_call_method(client,
                            agent_unique_name.c_str(),
                            opts.object_path.c_str(),
@@ -192,14 +200,14 @@ static void test_polkit_agent_dbus_wire_protocol() {
     REQUIRE(r >= 0);
     reply = sd_bus_message_unref(reply);
 
-    // Now call BeginAuthentication for cookie_444; agent should detect cancelled session
+    // Cancelling an active session in flight returns Cancelled
     r = sd_bus_message_new_method_call(client, &m,
                                        agent_unique_name.c_str(),
                                        opts.object_path.c_str(),
                                        "org.freedesktop.PolicyKit1.AuthenticationAgent",
                                        "BeginAuthentication");
     REQUIRE(r >= 0);
-    sd_bus_message_append(m, "sss", "test.action.success", "Please authenticate", "dialog-password");
+    sd_bus_message_append(m, "sss", "test.action.cancel_in_flight", "Please authenticate", "dialog-password");
     append_details(m, details);
     sd_bus_message_append(m, "s", "cookie_444");
     append_identities(m, identities);

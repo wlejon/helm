@@ -2,6 +2,7 @@
 
 #include "embed/embed.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <span>
@@ -101,13 +102,14 @@ private:
     std::span<const Value> args_;
 };
 
-inline uint32_t arrayLength(Value v) {
+inline uint32_t arrayLength(Value v, uint32_t maxLen = 4096) {
     if (!ev::isObject(v)) return 0;
     ev::Persistent obj(v);
     ev::Persistent len(ev::getProperty(obj.get(), "length"));
     if (!ev::isNumber(len.get())) return 0;
     double d = ev::toDouble(len.get());
-    return (d > 0.0 && d < 4294967295.0) ? static_cast<uint32_t>(d) : 0;
+    if (!std::isfinite(d) || d <= 0.0) return 0;
+    return static_cast<uint32_t>(std::min(d, static_cast<double>(maxLen)));
 }
 
 } // namespace broportal::api

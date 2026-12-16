@@ -2,6 +2,8 @@
 #include "brovfs/file_ops.h"
 #include "brovfs/undo.h"
 
+#include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <optional>
 
@@ -18,13 +20,17 @@ std::vector<std::filesystem::path> parsePaths(Value val) {
 
     if (ev::isObject(val)) {
         ev::Persistent arr(val);
-        Value lenVal = ev::getProperty(arr.get(), "length");
-        if (ev::isNumber(lenVal)) {
-            uint32_t len = static_cast<uint32_t>(ev::toDouble(lenVal));
-            for (uint32_t i = 0; i < len; ++i) {
-                Value elem = ev::getElement(arr.get(), i);
-                if (ev::isString(elem)) {
-                    paths.push_back(std::filesystem::path(ev::toUtf8(elem)));
+        ev::Persistent lenVal(ev::getProperty(arr.get(), "length"));
+        if (ev::isNumber(lenVal.get())) {
+            double rawLen = ev::toDouble(lenVal.get());
+            if (std::isfinite(rawLen) && rawLen > 0.0) {
+                constexpr uint32_t kMaxPaths = 65536;
+                uint32_t len = static_cast<uint32_t>(std::min(rawLen, static_cast<double>(kMaxPaths)));
+                for (uint32_t i = 0; i < len; ++i) {
+                    ev::Persistent elem(ev::getElement(arr.get(), i));
+                    if (ev::isString(elem.get())) {
+                        paths.push_back(std::filesystem::path(ev::toUtf8(elem.get())));
+                    }
                 }
             }
         }
@@ -142,7 +148,8 @@ Value journalStep(bool redo) {
     };
 
     job->settle = [resPtr](Value pVal) {
-        ev::resolvePromise(pVal, ev::fromBool(resPtr->ok()));
+        ev::Persistent p(pVal);
+        ev::resolvePromise(p.get(), ev::fromBool(resPtr->ok()));
     };
 
     job->worker = std::thread([job]() {
@@ -165,22 +172,34 @@ void installOpsOnto(Value vfsObj) {
 
     // bro.vfs.copy(src, dst, options?) -> Promise<OpResult>
     vfs.def("copy", 2, [](Value, std::span<const Value> args) -> Value {
+        ev::Persistent arg0(args.size() > 0 ? args[0] : ev::undefined());
+        ev::Persistent arg1(args.size() > 1 ? args[1] : ev::undefined());
+        ev::Persistent arg2(args.size() > 2 ? args[2] : ev::undefined());
+
+        const bool hasValidDst = args.size() >= 2 && ev::isString(arg1.get());
+        std::vector<std::filesystem::path> sources;
+        std::string dstStr;
+        bro::vfs::FileOpOptions opts;
+        if (hasValidDst) {
+            sources = parsePaths(arg0.get());
+            dstStr = ev::toUtf8(arg1.get());
+            if (args.size() > 2) opts = parseFileOpOptions(arg2.get());
+        }
+
         ev::Persistent promise(ev::createPromise());
 
-        if (args.size() < 2 || !ev::isString(args[1])) {
+        if (!hasValidDst) {
             ev::Persistent err(makeError("bro.vfs.copy requires source and destination arguments"));
             ev::rejectPromise(promise.get(), err.get());
             return promise.get();
         }
 
-        auto sources = parsePaths(args[0]);
         if (sources.empty()) {
             ev::Persistent err(makeError("bro.vfs.copy: no valid source paths provided"));
             ev::rejectPromise(promise.get(), err.get());
             return promise.get();
         }
 
-        std::string dstStr = ev::toUtf8(args[1]);
         std::filesystem::path dstPath = std::filesystem::path(dstStr);
 
         if (auto refused = checkPaths(sources, PathAccess::Read)) {
@@ -189,8 +208,6 @@ void installOpsOnto(Value vfsObj) {
         if (auto refused = checkPath(dstPath, PathAccess::Write)) {
             return rejectWithAccessError(promise.get(), refused);
         }
-
-        bro::vfs::FileOpOptions opts = args.size() > 2 ? parseFileOpOptions(args[2]) : bro::vfs::FileOpOptions();
 
         auto job = std::make_shared<VfsAsyncJob>();
         job->promise.set(promise.get());
@@ -209,8 +226,9 @@ void installOpsOnto(Value vfsObj) {
         };
 
         job->settle = [resPtr](Value pVal) {
+            ev::Persistent p(pVal);
             ev::Persistent rVal(opResultToJs(*resPtr));
-            ev::resolvePromise(pVal, rVal.get());
+            ev::resolvePromise(p.get(), rVal.get());
         };
 
         job->worker = std::thread([job]() {
@@ -228,22 +246,34 @@ void installOpsOnto(Value vfsObj) {
 
     // bro.vfs.move(src, dst, options?) -> Promise<OpResult>
     vfs.def("move", 2, [](Value, std::span<const Value> args) -> Value {
+        ev::Persistent arg0(args.size() > 0 ? args[0] : ev::undefined());
+        ev::Persistent arg1(args.size() > 1 ? args[1] : ev::undefined());
+        ev::Persistent arg2(args.size() > 2 ? args[2] : ev::undefined());
+
+        const bool hasValidDst = args.size() >= 2 && ev::isString(arg1.get());
+        std::vector<std::filesystem::path> sources;
+        std::string dstStr;
+        bro::vfs::FileOpOptions opts;
+        if (hasValidDst) {
+            sources = parsePaths(arg0.get());
+            dstStr = ev::toUtf8(arg1.get());
+            if (args.size() > 2) opts = parseFileOpOptions(arg2.get());
+        }
+
         ev::Persistent promise(ev::createPromise());
 
-        if (args.size() < 2 || !ev::isString(args[1])) {
+        if (!hasValidDst) {
             ev::Persistent err(makeError("bro.vfs.move requires source and destination arguments"));
             ev::rejectPromise(promise.get(), err.get());
             return promise.get();
         }
 
-        auto sources = parsePaths(args[0]);
         if (sources.empty()) {
             ev::Persistent err(makeError("bro.vfs.move: no valid source paths provided"));
             ev::rejectPromise(promise.get(), err.get());
             return promise.get();
         }
 
-        std::string dstStr = ev::toUtf8(args[1]);
         std::filesystem::path dstPath = std::filesystem::path(dstStr);
 
         // A move removes each source as well as writing the destination.
@@ -253,8 +283,6 @@ void installOpsOnto(Value vfsObj) {
         if (auto refused = checkPath(dstPath, PathAccess::Write)) {
             return rejectWithAccessError(promise.get(), refused);
         }
-
-        bro::vfs::FileOpOptions opts = args.size() > 2 ? parseFileOpOptions(args[2]) : bro::vfs::FileOpOptions();
 
         auto job = std::make_shared<VfsAsyncJob>();
         job->promise.set(promise.get());
@@ -273,8 +301,9 @@ void installOpsOnto(Value vfsObj) {
         };
 
         job->settle = [resPtr](Value pVal) {
+            ev::Persistent p(pVal);
             ev::Persistent rVal(opResultToJs(*resPtr));
-            ev::resolvePromise(pVal, rVal.get());
+            ev::resolvePromise(p.get(), rVal.get());
         };
 
         job->worker = std::thread([job]() {
@@ -292,15 +321,21 @@ void installOpsOnto(Value vfsObj) {
 
     // bro.vfs.remove(path, options?) -> Promise<OpResult>
     vfs.def("remove", 1, [](Value, std::span<const Value> args) -> Value {
+        ev::Persistent arg0(args.empty() ? ev::undefined() : args[0]);
+        const bool hasArg = !args.empty();
+        std::vector<std::filesystem::path> paths;
+        if (hasArg) {
+            paths = parsePaths(arg0.get());
+        }
+
         ev::Persistent promise(ev::createPromise());
 
-        if (args.empty()) {
+        if (!hasArg) {
             ev::Persistent err(makeError("bro.vfs.remove requires path argument"));
             ev::rejectPromise(promise.get(), err.get());
             return promise.get();
         }
 
-        auto paths = parsePaths(args[0]);
         if (paths.empty()) {
             ev::Persistent err(makeError("bro.vfs.remove: no valid paths provided"));
             ev::rejectPromise(promise.get(), err.get());
@@ -319,8 +354,9 @@ void installOpsOnto(Value vfsObj) {
         };
 
         job->settle = [resPtr](Value pVal) {
+            ev::Persistent p(pVal);
             ev::Persistent rVal(opResultToJs(*resPtr));
-            ev::resolvePromise(pVal, rVal.get());
+            ev::resolvePromise(p.get(), rVal.get());
         };
 
         job->worker = std::thread([job]() {

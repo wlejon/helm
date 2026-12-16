@@ -245,6 +245,11 @@ uint32_t LinuxNotificationServer::add(Notification n, uint32_t replaces_id) {
         if (h_it != history_.end()) {
             *h_it = snapshot;
         } else {
+            constexpr size_t kMaxHistory = 500;
+            if (history_.size() >= kMaxHistory) {
+                history_.erase(history_.begin(),
+                               history_.begin() + static_cast<std::ptrdiff_t>(history_.size() - kMaxHistory + 1));
+            }
             history_.push_back(snapshot);
         }
     }

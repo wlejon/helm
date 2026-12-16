@@ -2,6 +2,7 @@
 #include "linux/polkit/polkit_agent_impl.h"
 #include "linux/polkit/polkit_conversation.h"
 
+#include <cerrno>
 #include <clocale>
 #include <cstdlib>
 #include <cstring>
@@ -32,6 +33,34 @@ std::string get_default_locale() {
     const char* lang = std::getenv("LANG");
     if (lang && *lang) return lang;
     return "en_US.UTF-8";
+}
+
+bool verify_dbus_caller(sd_bus_message* m, bool is_system_bus, sd_bus_error* ret_error) {
+    sd_bus_creds* creds = nullptr;
+    int r = sd_bus_query_sender_creds(m, SD_BUS_CREDS_EUID, &creds);
+    if (r < 0 || !creds) {
+        sd_bus_error_setf(ret_error, SD_BUS_ERROR_ACCESS_DENIED, "Unable to verify caller credentials");
+        return false;
+    }
+    uid_t uid = static_cast<uid_t>(-1);
+    r = sd_bus_creds_get_euid(creds, &uid);
+    sd_bus_creds_unref(creds);
+    if (r < 0) {
+        sd_bus_error_setf(ret_error, SD_BUS_ERROR_ACCESS_DENIED, "Unable to determine caller UID");
+        return false;
+    }
+    if (is_system_bus) {
+        if (uid != 0) {
+            sd_bus_error_setf(ret_error, SD_BUS_ERROR_ACCESS_DENIED, "Only root/polkitd may invoke agent");
+            return false;
+        }
+    } else {
+        if (uid != 0 && uid != getuid()) {
+            sd_bus_error_setf(ret_error, SD_BUS_ERROR_ACCESS_DENIED, "Unauthorized caller UID");
+            return false;
+        }
+    }
+    return true;
 }
 
 }  // namespace
@@ -72,7 +101,7 @@ Result PolkitAgentImpl::init_bus() {
         if (r >= 0) r = sd_bus_set_bus_client(bus_, 1);
         if (r >= 0) r = sd_bus_start(bus_);
     } else {
-        r = sd_bus_open_user(&bus_);
+        r = sd_bus_open_system(&bus_);
     }
 
     if (r < 0 || !bus_) {
@@ -263,8 +292,6 @@ void PolkitAgentImpl::handle_cancel_authentication(const std::string& cookie) {
     auto it = active_sessions_.find(cookie);
     if (it != active_sessions_.end()) {
         it->second.cancelled = true;
-    } else {
-        active_sessions_[cookie] = ActiveAuthSession{cookie, true};
     }
 }
 
@@ -275,6 +302,9 @@ bool PolkitAgentImpl::has_active_session(const std::string& cookie) const {
 }
 
 int PolkitAgentImpl::dbus_begin_authentication(sd_bus_message* m, sd_bus_error* ret_error) {
+    if (!verify_dbus_caller(m, options_.bus_address.empty(), ret_error)) {
+        return -EACCES;
+    }
     PolkitAuthRequest req;
     const char *action = nullptr, *msg = nullptr, *icon = nullptr, *cookie = nullptr;
     int r = sd_bus_message_read(m, "sss", &action, &msg, &icon);
@@ -312,7 +342,10 @@ int PolkitAgentImpl::dbus_begin_authentication(sd_bus_message* m, sd_bus_error* 
     return sd_bus_reply_method_return(m, "");
 }
 
-int PolkitAgentImpl::dbus_cancel_authentication(sd_bus_message* m, sd_bus_error* /*ret_error*/) {
+int PolkitAgentImpl::dbus_cancel_authentication(sd_bus_message* m, sd_bus_error* ret_error) {
+    if (!verify_dbus_caller(m, options_.bus_address.empty(), ret_error)) {
+        return -EACCES;
+    }
     const char* cookie = nullptr;
     sd_bus_message_read(m, "s", &cookie);
     if (cookie) {

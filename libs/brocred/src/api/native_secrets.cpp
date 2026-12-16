@@ -1,7 +1,9 @@
 #include "host_cred_internal.h"
 #include "brocred/storage.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <map>
 #include <memory>
 #include <optional>
@@ -31,7 +33,14 @@ std::map<std::string, std::string> parseMeta(Value metaVal) {
 
     ev::Persistent keysArr(kres.value);
     ev::Persistent lenVal(ev::getProperty(keysArr.get(), "length"));
-    uint32_t len = ev::isNumber(lenVal.get()) ? static_cast<uint32_t>(ev::toDouble(lenVal.get())) : 0;
+    uint32_t len = 0;
+    if (ev::isNumber(lenVal.get())) {
+        double rawLen = ev::toDouble(lenVal.get());
+        if (std::isfinite(rawLen) && rawLen > 0.0) {
+            constexpr uint32_t kMaxMetaKeys = 4096;
+            len = static_cast<uint32_t>(std::min(rawLen, static_cast<double>(kMaxMetaKeys)));
+        }
+    }
 
     for (uint32_t i = 0; i < len; ++i) {
         ev::Persistent keyVal(ev::getElement(keysArr.get(), i));
@@ -117,11 +126,12 @@ void installSecretsOnto(Value credObj) {
             *outSec = activeStore()->read_secret(service, account);
         };
         job->settle = [outSec](Value pVal) {
+            ev::Persistent p(pVal);
             if (outSec->has_value()) {
                 ev::Persistent val(ev::fromUtf8(**outSec));
-                ev::resolvePromise(pVal, val.get());
+                ev::resolvePromise(p.get(), val.get());
             } else {
-                ev::resolvePromise(pVal, ev::null());
+                ev::resolvePromise(p.get(), ev::null());
             }
         };
 
@@ -171,7 +181,8 @@ void installSecretsOnto(Value credObj) {
             *outRes = activeStore()->store_secret(service, account, secret, metaMap);
         };
         job->settle = [outRes](Value pVal) {
-            ev::resolvePromise(pVal, ev::fromBool(outRes->ok));
+            ev::Persistent p(pVal);
+            ev::resolvePromise(p.get(), ev::fromBool(outRes->ok));
         };
 
         trackAsyncJob(job);
@@ -220,7 +231,8 @@ void installSecretsOnto(Value credObj) {
             *outRes = activeStore()->delete_secret(service, account);
         };
         job->settle = [outRes](Value pVal) {
-            ev::resolvePromise(pVal, ev::fromBool(outRes->ok));
+            ev::Persistent p(pVal);
+            ev::resolvePromise(p.get(), ev::fromBool(outRes->ok));
         };
 
         trackAsyncJob(job);
@@ -270,8 +282,9 @@ void installSecretsOnto(Value credObj) {
                                   : activeStore()->list_credentials();
         };
         job->settle = [outList](Value pVal) {
+            ev::Persistent p(pVal);
             ev::Persistent res(credListToJs(*outList));
-            ev::resolvePromise(pVal, res.get());
+            ev::resolvePromise(p.get(), res.get());
         };
 
         trackAsyncJob(job);

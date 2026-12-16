@@ -462,8 +462,8 @@ void installScreenshotOnto(Value portalObj) {
     // bro.portal.offScreenshot(handlerOrHandle) -> boolean
     portal.def("offScreenshot", 1, [](Value, std::span<const Value> args) -> Value {
         ev::Persistent p0(args.size() > 0 ? args[0] : ev::undefined());
-        std::lock_guard lock(g_ss_mu);
         if (ev::isFunction(p0.get())) {
+            std::lock_guard lock(g_ss_mu);
             g_ss_handlers.erase(
                 std::remove_if(g_ss_handlers.begin(), g_ss_handlers.end(),
                                [&](const HandlerEntry& e) {
@@ -476,6 +476,7 @@ void installScreenshotOnto(Value portalObj) {
             ev::Persistent pId(ev::getProperty(p0.get(), "id"));
             if (ev::isNumber(pId.get())) {
                 uint64_t hid = static_cast<uint64_t>(ev::toDouble(pId.get()));
+                std::lock_guard lock(g_ss_mu);
                 g_ss_handlers.erase(
                     std::remove_if(g_ss_handlers.begin(), g_ss_handlers.end(),
                                    [hid](const HandlerEntry& e) { return e.id == hid; }),
@@ -535,8 +536,8 @@ void installScreenshotOnto(Value portalObj) {
     // bro.portal.offPickColor(handlerOrHandle) -> boolean
     portal.def("offPickColor", 1, [](Value, std::span<const Value> args) -> Value {
         ev::Persistent p0(args.size() > 0 ? args[0] : ev::undefined());
-        std::lock_guard lock(g_pc_mu);
         if (ev::isFunction(p0.get())) {
+            std::lock_guard lock(g_pc_mu);
             g_pc_handlers.erase(
                 std::remove_if(g_pc_handlers.begin(), g_pc_handlers.end(),
                                [&](const HandlerEntry& e) {
@@ -549,6 +550,7 @@ void installScreenshotOnto(Value portalObj) {
             ev::Persistent pId(ev::getProperty(p0.get(), "id"));
             if (ev::isNumber(pId.get())) {
                 uint64_t hid = static_cast<uint64_t>(ev::toDouble(pId.get()));
+                std::lock_guard lock(g_pc_mu);
                 g_pc_handlers.erase(
                     std::remove_if(g_pc_handlers.begin(), g_pc_handlers.end(),
                                    [hid](const HandlerEntry& e) { return e.id == hid; }),
