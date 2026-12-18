@@ -4,8 +4,6 @@ name: CI
 # and run helm's CTest suite (ui-*, desktop-*, bronze-check) on Lavapipe.
 
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
