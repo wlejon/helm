@@ -57,7 +57,7 @@
 
 ## Requirements
 
-- C++20 compliant compiler (GCC 12+, Clang 15+, Apple Clang, or MSVC 2022+) — `StreamGraph`, `PolicyManager`, and `bropulse_api` compile cross-platform on Linux, Windows, and macOS
+- C++20 compliant compiler (GCC 12+, Clang 15+, Apple Clang, or MSVC 2022+); `StreamGraph`, `PolicyManager`, and `bropulse_api` compile cross-platform on Linux, Windows, and macOS
 - CMake 3.24+
 - Ninja build system (or Visual Studio on Windows)
 - Linux (`BROPULSE_LINUX_BACKENDS`): `libpipewire-0.3` (>= 0.3.0) and `libpulse` (>= 15.0)

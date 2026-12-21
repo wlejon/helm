@@ -10,34 +10,34 @@ Built on `libbro` (`bro_engine`, `bro_bronze_host`, `bronze`), `helm` owns the d
 
 Helm keeps one slim bar along the bottom edge, leaving everything else between you and your windows:
 
-- **Left island (Spaces)** — Launcher mark, workspaces, and focused app; morphs into a live miniature overview of every workspace and window.
-- **Center island (Clock & Notifications)** — Clock, unread count, and live activities (`helm.activities`); morphs into the calendar and notification center with rising toasts.
-- **Right island (Status & Quick Settings)** — System tray and status; morphs into Quick Settings (audio, brightness, Wi-Fi, Bluetooth, night light, DND, media, power) and the OSD.
-- **Overlays & frames** — Searchable launcher (apps, settings, files, calculator, actions, clipboard), `Alt+Tab` switcher, `bro.cred` lock screen, and borderless maximized windows with top-right corner controls (`Super+.`).
-- **Deep Glass Settings** — Searchable settings window (`Super+,`) controlling real system state across Appearance, Sound, Network, Bluetooth, Displays, Notifications, Power, Keyboard, Default Apps, App Permissions, and About.
+- **Left island (Spaces):** Launcher mark, workspaces, and focused app; morphs into a live miniature overview of every workspace and window.
+- **Center island (Clock & Notifications):** Clock, unread count, and live activities (`helm.activities`); morphs into the calendar and notification center with rising toasts.
+- **Right island (Status & Quick Settings):** System tray and status; morphs into Quick Settings (audio, brightness, Wi-Fi, Bluetooth, night light, DND, media, power) and the OSD.
+- **Overlays & frames:** Searchable launcher (apps, settings, files, calculator, actions, clipboard), `Alt+Tab` switcher, `bro.cred` lock screen, and borderless maximized windows with top-right corner controls (`Super+.`).
+- **Settings:** Searchable settings window (`Super+,`) controlling real system state across Appearance, Sound, Network, Bluetooth, Displays, Notifications, Power, Keyboard, Default Apps, App Permissions, and About.
 
-See [docs/design.md](docs/design.md) for the full Deep Glass design system, motion rules, window behavior, and Settings reference.
+See [docs/design.md](docs/design.md) for the Atelier design tokens, motion rules, window behavior, and Settings reference.
 
 ## Architecture Highlights
 
-- **Embedded desktop libs (`libs/` & `src/desktop/`)** — Each C++ desktop module (`brovfs`, `brosys`, `broapps`, `brothumb`, `brocred`, `broportal`, `broclip`, `brompris`, `bropulse`) owns its `<name>_api` binding in `libs/<name>/src/api/`, paired with compiled Bronze JS modules (`conf`, `decor`, `keys`, `ime` in `src/desktop/js/`) and mounted onto `bro.*` by `src/desktop/desktop_host.cpp`.
-- **Web-stack shell UI (`ui/`)** — HTML5, CSS Level 5 with Oklch tokens (`htmlayout`), and modular ES JavaScript running in Bronze.
-- **Host-managed permissions** — `src/main.cpp` grants the shell UI full host capabilities, while launched apps run sandboxed under their own `bro.json` grants and prompt through `ui/js/permission_prompt.js`.
+- **Embedded desktop libs (`libs/` & `src/desktop/`):** Each C++ desktop module (`brovfs`, `brosys`, `broapps`, `brothumb`, `brocred`, `broportal`, `broclip`, `brompris`, `bropulse`) owns its `<name>_api` binding in `libs/<name>/src/api/`, paired with compiled Bronze JS modules (`conf`, `decor`, `keys`, `ime` in `src/desktop/js/`) and mounted onto `bro.*` by `src/desktop/desktop_host.cpp`.
+- **Web-stack shell UI (`ui/`):** HTML5, CSS Level 5 with Oklch tokens (`htmlayout`), and modular ES JavaScript running in Bronze.
+- **Host-managed permissions:** `src/main.cpp` grants the shell UI full host capabilities, while launched apps run sandboxed under their own `bro.json` grants and prompt through `ui/js/permission_prompt.js`.
 
 ## Building
 
 Requires CMake 3.24+, Ninja (or MSVC 2022 on Windows), and a C++20 compiler (GCC 12+, Clang 16+, or MSVC 2022). `bro` is resolved from `../bro` when present, or fetched at configure time via `cmake/bro_deps.cmake`.
 
 ```bash
-# Linux / macOS — fast build linking a prebuilt bro::libbro (recommended)
+# Linux / macOS: fast build linking a prebuilt bro::libbro (recommended)
 cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -Dbro_DIR=../bro/build-release
 cmake --build build-release --parallel 4
 
-# Linux / macOS — subproject build (builds bro inline; add -DHELM_STATIC_ENGINE=ON for static linking)
+# Linux / macOS: subproject build (builds bro inline; add -DHELM_STATIC_ENGINE=ON for static linking)
 cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build-release --parallel 4
 
-# Windows (MSVC — links static engine libraries via subproject build)
+# Windows (MSVC: links static engine libraries via subproject build)
 cmake -B build -DVCPKG_TARGET_TRIPLET=x64-windows
 cmake --build build --config Release --parallel 4
 ```
@@ -63,7 +63,7 @@ The shell caches AOT-compiled UI modules in `<configDir>/ui.aot` (set `HELM_NO_A
 ctest --test-dir build-release --output-on-failure
 ```
 
-CTest runs `ui-*` shell UI tests, `desktop-*` desktop API/module tests, and `bronze-check`. Individual headless shell tests run via `./build-release/helm-headless ui/ tests/test_shell_boot.js`, and individual desktop API tests run via `./build-release/helm-headless --grant <caps> tests/desktop/test_app tests/desktop/<group>/test_<name>.js`. Point `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `HELM_CONFIG_DIR`, and `BRO_APP_HOME` (plus `APPDATA` on Windows) at scratch directories when running outside `ctest`; see [docs/architecture.md](docs/architecture.md#headless-testing).
+CTest runs `ui-*` shell UI tests, `desktop-*` desktop API/module tests, `bronze-check`, and (on Unix) `desktop-libs-sync-check`. Individual headless shell tests run via `./build-release/helm-headless ui/ tests/test_shell_boot.js`, and individual desktop API tests run via `./build-release/helm-headless --grant <caps> tests/desktop/test_app tests/desktop/<group>/test_<name>.js`. Point `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `HELM_CONFIG_DIR`, and `BRO_APP_HOME` (plus `APPDATA` on Windows) at scratch directories when running outside `ctest`; see [docs/architecture.md](docs/architecture.md#headless-testing).
 
 ## Common Shortcuts
 
@@ -81,10 +81,10 @@ Full shortcut table and global hotkey routing details live in [docs/architecture
 
 ## Documentation
 
-- [AGENTS.md](AGENTS.md) — Developer and agent guide: builds, AOT, testing, and conventions.
-- [Design & Shell Surfaces](docs/design.md) — Bar islands, Deep Glass tokens, borderless maximize, Settings pages, and live activities.
-- [Architecture & Runtime](docs/architecture.md) — Source tree, embedded desktop libs, permissions and prompt, Windows shell, remote hosting, testing, `bro-ctl`, and hotkeys.
-- [bro Ecosystem Index](https://github.com/wlejon/bro/blob/main/docs/ecosystem.md) — Repositories and dependency graph.
+- [AGENTS.md](AGENTS.md): Developer and agent guide: builds, AOT, testing, and conventions.
+- [Design & Shell Surfaces](docs/design.md): Bar islands, Atelier design tokens, borderless maximize, Settings pages, and live activities.
+- [Architecture & Runtime](docs/architecture.md): Source tree, embedded desktop libs, permissions and prompt, Windows shell, remote hosting, testing, `bro-ctl`, and hotkeys.
+- [bro Ecosystem Index](https://github.com/wlejon/bro/blob/main/docs/ecosystem.md): Repositories and dependency graph.
 
 ## License
 

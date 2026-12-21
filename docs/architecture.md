@@ -12,7 +12,8 @@ helm/
 ├── cmake/
 │   └── bro_deps.cmake      # bro_dependency() resolution for bro and brodbus
 ├── docs/                   # Design, architecture, and reference documentation
-├── scripts/                # OS/VM provisioning helpers (setup-helm-arch.sh, setup-helm-user.ps1, create-arch-vm.ps1)
+├── scripts/                # Provisioning helpers (setup-helm-arch.sh, setup-helm-user.ps1,
+│                           # create-arch-vm.ps1) and sync-desktop-libs.sh
 ├── src/
 │   ├── main.cpp            # Shell & desktop app runtime entry point, CLI parser, ui.aot caching
 │   ├── headless_main.cpp   # Headless desktop shell & app test runner driver
@@ -25,7 +26,7 @@ helm/
 │   ├── bro.json            # The UI's manifest (its grants come from the helm executable)
 │   ├── index.html          # Shell DOM: wallpaper, window frames, the bar, panels, overlays
 │   ├── css/
-│   │   ├── tokens.css      # Deep glass: accent gradient, glass depths, type, space, motion
+│   │   ├── tokens.css      # Atelier glass tokens: accent, surfaces, type, space, motion
 │   │   ├── base.css        # Reset and shared controls: buttons, sliders, switches, rows, menus
 │   │   ├── islands.css     # The bottom bar and its islands, live activity, hint pill, wallpaper layer
 │   │   ├── panels.css      # Morphing panels: quick settings, clock panel, spaces, now playing
@@ -37,6 +38,7 @@ helm/
 │   │   ├── lock.css        # Lock screen
 │   │   ├── settings.css    # Settings window, sidebar, search and shared rows/widgets
 │   │   └── settings-pages.css # Settings: the parts one page draws
+│   ├── fonts/              # Bundled Inter font weights (Regular, Medium, SemiBold, Bold)
 │   └── js/
 │       ├── shell.js        # Builds every surface, hotkeys, Settings hook, edges, window.helm
 │       ├── hotkeys.js      # The one hotkey table: shell keys, native grabs, Keyboard page
@@ -98,12 +100,12 @@ Helm is the desktop shell, and the `helm` executable is its host. `src/main.cpp`
 
 Key capabilities granted to the shell UI include:
 
-- `bro.compositor` — Foreign toplevel management, window manipulation, and workspace policy.
-- `bro.sys` — Power management, audio, network, Bluetooth, notification server, system tray, and process table.
-- `bro.displays` — Output topology, resolution, refresh rate, and night light.
-- `bro.cred` — Lock screen authentication and password verification.
-- `bro.permissions` — Every app's grants for Settings > App Permissions (`ui/js/settings/pages/permissions.js`), plus dev mode status (shown in the bar while active).
-- Files, network, and processes — Launching apps, reading the app catalog, and running the terminal.
+- `bro.compositor`: Foreign toplevel management, window manipulation, and workspace policy.
+- `bro.sys`: Power management, audio, network, Bluetooth, notification server, system tray, and process table.
+- `bro.displays`: Output topology, resolution, refresh rate, and night light.
+- `bro.cred`: Lock screen authentication and password verification.
+- `bro.permissions`: Every app's grants for Settings > App Permissions (`ui/js/settings/pages/permissions.js`), plus dev mode status (shown in the bar while active).
+- Files, network, and processes: Launching apps, reading the app catalog, and running the terminal.
 
 Apps launched by `helm` receive none of these privileges: each runs under its own grants and prompts for what its `bro.json` declares.
 
@@ -143,14 +145,14 @@ When running as the Windows shell (as an account's Winlogon shell in place of Ex
 Helm can host the screen for a remote viewer (helmapps' `remote` app in [helmapps](https://github.com/wlejon/helmapps); the host side is [broremote](https://github.com/wlejon/broremote), built into helm through bro's dependency). Use `--remote=NAME` to choose the socket name, or enable `helm.shell.remoteHost` to host without the flag:
 
 ```bash
-./build/helm --drm --remote
+./build-release/helm --drm --remote
 # from another machine: open helmapps' remote app with Host = HOST, or probe headless:
 broremote probe --ssh HOST --stats
 ```
 
 ## Headless Testing
 
-Run all headless UI (`ui-*`), desktop API (`desktop-*`), and `bronze-check` tests through CTest, or execute an individual test script directly:
+Run all headless UI (`ui-*`), desktop API (`desktop-*`), `bronze-check`, and (on Unix) `desktop-libs-sync-check` tests through CTest, or execute an individual test script directly:
 
 ```bash
 ctest --test-dir build-release --output-on-failure
@@ -163,7 +165,7 @@ Tests that drive Settings call `helm.settingsUi.stubWrites()` first so they neve
 
 ## Agent Control and IPC (`bro-ctl`)
 
-`helm --drm` serves bro's agent control socket at `$XDG_RUNTIME_DIR/bro-control/display.sock` (owner-only, never exposed on the network). Build the CLI client with `ninja -C build bro-ctl`. Everything works remotely over SSH as the session user; see [bro's docs/agent-control.md](https://github.com/wlejon/bro/blob/main/docs/agent-control.md) for the full command reference.
+`helm --drm` serves bro's agent control socket at `$XDG_RUNTIME_DIR/bro-control/display.sock` (owner-only, never exposed on the network). Build the CLI client from `../bro` with `cmake --build ../bro/build-release --target bro-ctl`. Everything works remotely over SSH as the session user; see [bro's docs/agent-control.md](https://github.com/wlejon/bro/blob/main/docs/agent-control.md) for the full command reference.
 
 ```bash
 ssh HOST bro-ctl -o - screenshot --scale=0.5 > shot.png    # capture what is on screen

@@ -13,7 +13,7 @@ Guidance for agents working in **helm**: the standalone desktop environment shel
 | `ui/` | Shell UI (HTML5, Oklch CSS, ES modules in `ui/js/`, Settings in `ui/js/settings/`) |
 | `tests/` | Headless shell tests (`test_*.js`) and desktop API tests (`tests/desktop/*/test_*.js`) |
 | `cmake/bro_deps.cmake` | Dependency resolution for `bro` (and `brodbus` on Linux) |
-| `scripts/` | OS/VM provisioning helpers (`setup-helm-arch.sh`, `setup-helm-user.ps1`, `create-arch-vm.ps1`) |
+| `scripts/` | OS/VM provisioning helpers (`setup-helm-arch.sh`, `setup-helm-user.ps1`, `create-arch-vm.ps1`) and `sync-desktop-libs.sh` |
 
 - **Permissions boundary:** `src/main.cpp` grants the shell UI (`ui/`) full host capabilities (`shell`, `compositor`, `seat`, `cred`, `portal`, `permissions`, etc.). Apps launched via `helm <app>` receive none of these; they run sandboxed under their own `bro.json` grants and prompt through `ui/js/permission_prompt.js`.
 - **Desktop APIs:** `bro.{apps,vfs,thumb,cred,sys,portal,clip,mpris,pulse,conf,keys,decor,ime}` live in this repo (`libs/` and `src/desktop/js/`), not in `../bro`. Keep `libs/<lib>/{src,include}` in sync with standalone sibling `../<lib>` repos using `scripts/sync-desktop-libs.sh --check` (also enforced by CTest `desktop-libs-sync-check` when sibling checkouts are present).
@@ -45,10 +45,11 @@ Guidance for agents working in **helm**: the standalone desktop environment shel
 ctest --test-dir build-release --output-on-failure
 ```
 
-CTest runs three groups:
+CTest runs four groups:
 - `ui-*`: headless shell UI tests (`tests/test_*.js`)
 - `desktop-*`: desktop API and module tests (`tests/desktop/*/test_*.js`)
 - `bronze-check`: static verification of `ui/js/shell.js` when `bronze` is available
+- `desktop-libs-sync-check`: on Unix, verifies `libs/<lib>/{src,include}` matches sibling `../<lib>` checkouts via `scripts/sync-desktop-libs.sh --check --skip-if-missing`
 
 Tests exit `77` when an optional OS prerequisite is absent (reported as skipped by CTest). When running `helm-headless` manually outside CTest, always isolate config/state so real user settings are untouched:
 

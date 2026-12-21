@@ -10,16 +10,16 @@ and mounts `bro.thumb` via `brothumb_api`.
 
 It builds on sibling libraries:
 
-- **`brovfs`** (`helm/libs/brovfs`) — decides what type a file is from
+- **`brovfs`** (`helm/libs/brovfs`): decides what type a file is from
   content and name together, using the platform's type database (`shared-mime-info`
   on Linux, `UTType` on macOS, the Windows registry via `AssocQueryString`). The MIME
   type routes the file to the appropriate generator and is recorded in the thumbnail's
   `Thumb::Mimetype` tag.
-- **[broimage](https://github.com/wlejon/broimage)** — decodes raster images (PNG,
+- **[broimage](https://github.com/wlejon/broimage)**: decodes raster images (PNG,
   JPEG, GIF, BMP, TGA, PSD, HDR, binary PNM; EXIF orientation applied), resizes them
   (area filter when shrinking, using premultiplied alpha to prevent dark fringing),
   and encodes cached PNGs with Freedesktop `Thumb::*` text chunks.
-- **[bromath](https://github.com/wlejon/bromath)** — header-only vector and color
+- **[bromath](https://github.com/wlejon/bromath)**: header-only vector and color
   math required by broimage.
 
 ## Platform Support
