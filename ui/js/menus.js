@@ -104,7 +104,7 @@ export class Menus {
           continue;
         }
         const mark = n.toggle !== 'none' && n.toggleState ? '✓ ' : '';
-        const label = mark + String(n.label || '').replace(/_(?=[^_])/g, '');
+        const label = mark + String(n.label || '').replace(/_(_?)/g, '$1');
         if (n.hasSubmenu && n.children && n.children.length) {
           items.push({ heading: label });
           walk(n.children, depth + 1);
