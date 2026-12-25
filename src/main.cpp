@@ -3,6 +3,7 @@
 
 #include "bronze_host/app_aot.h"
 #include "bronze_host/host_storage.h"
+#include "bronze_host/native_builds.h"
 #include "engine/capabilities.h"
 #include "engine/engine.h"
 #include "engine/launcher.h"
@@ -99,6 +100,7 @@ bro::runtime::WindowedHooks desktopWindowedHooks() {
 } // namespace
 
 int main(int argc, char* argv[]) {
+    bro::bronze_host::serveNativeBuilds(argc, argv);
     // App management (`--install`, `--permissions`, ...) and launching a sandboxed
     // desktop app (`helm <app-dir | app-id>`) delegate to bro's windowed runner
     // with helm's desktop APIs mounted, and WITHOUT granting shell capabilities.

@@ -2,6 +2,7 @@
 #include "paths.h"
 
 #include "bronze_host/host_storage.h"
+#include "bronze_host/native_builds.h"
 #include "engine/capabilities.h"
 #include "engine/headless_driver.h"
 #include "util/crash_handler.h"
@@ -54,6 +55,7 @@ bool isHelmShellUiTarget(const std::string& target) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
+    bro::bronze_host::serveNativeBuilds(argc, argv);
     bro::util::installCrashHandler("helm-headless");
 
     bool grantShell = false;
