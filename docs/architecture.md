@@ -86,7 +86,7 @@ helm/
     ├── test_file_catalog.js      # Launcher FileCatalogIndex queries
     ├── test_frames.js            # Frames, borderless maximize and its corner controls, snapping, over real Wayland clients
     ├── test_settings.js          # Settings: open/close, navigation, search, launcher, missing APIs (writes stubbed)
-    ├── test_permission_prompt.js # The permission prompt: allow, deny, queueing, an asker quitting, Not now
+    ├── test_permission_prompt.js # The permission prompt: allow, deny, queueing, an asker quitting, Escape
     ├── test_permissions.js       # Live grant-store changes and dev-mode indicator
     ├── test_portal.js            # XDG Desktop Portal integration
     ├── test_remote.js            # Remote screen hosting toggle and status
@@ -111,12 +111,12 @@ Apps launched by `helm` receive none of these privileges: each runs under its ow
 
 ### The Permission Prompt
 
-When an app first uses a capability the user has not decided, helm asks (`ui/js/permission_prompt.js`). Helm subscribes to `bro.permissions.on('request')`, registering itself as the session's prompt (see "The shell's prompts" in [bro's docs/apps.md](https://github.com/wlejon/bro/blob/main/docs/apps.md)) so apps ask helm instead of a native dialog (a Wayland-only session has none).
+When an app uses a capability the user has not decided, helm asks (`ui/js/permission_prompt.js`). Helm subscribes to `bro.permissions.on('request')`, registering itself as the session's prompt (see "The shell's prompts" in [bro's docs/apps.md](https://github.com/wlejon/bro/blob/main/docs/apps.md)) so apps ask helm instead of a native dialog (a Wayland-only session has none).
 
-The prompt is a modal card over a dimmed desk, above everything except the lock screen. It shows the app's name, what it wants to do, what it was trying to do, its id and folder, and **Not now** / **Deny** / **Allow**:
+The prompt is a modal card over a dimmed desk, above everything except the lock screen. It shows the app's name, what it wants to do, what it was trying to do, its id and folder, and **Deny** / **Allow**:
 
-- Focus starts on **Deny**. `Tab` and `Shift+Tab` move between buttons, `Enter` or `Space` activates one, and `Escape` chooses **Not now**.
-- **Allow** and **Deny** are stored for that app and appear in Settings > App Permissions. **Not now** stores nothing, so the app asks again next time.
+- Focus starts on **Deny**. `Tab` and `Shift+Tab` move between buttons, `Enter` or `Space` activates one, and `Escape` denies.
+- **Allow** is stored for that app and appears in Settings > App Permissions. **Deny** stores nothing: the app asks again when the user next tries. Settings > App Permissions can deny for good.
 - Concurrent requests from multiple apps queue behind the active card (which displays the waiting count), and any request whose app quits or crashes is dismissed automatically.
 - Helm only answers allow or deny; it never writes a grant for an app on that app's say-so.
 

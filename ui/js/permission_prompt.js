@@ -3,16 +3,16 @@
  * user has not decided asks the session's shell (bro.permissions' 'request',
  * docs/permissions-api.js in bro); helm shows it here, modal over the
  * desktop: the app, what it wants to do and what it was trying, Allow or
- * Deny. The app keeps the answer for itself (it is then listed in Settings >
- * App Permissions, where it can be changed); Escape is "Not now", which keeps
- * nothing, so the app asks again at its next use.
+ * Deny. The app keeps an allow for itself (it is then listed in Settings >
+ * App Permissions, where it can be changed); a denial is for that try only,
+ * and the app asks again when the user next tries.
  *
  * Several apps may ask at once: one prompt is shown, the rest wait in order
  * behind it. A request whose app went away (it quit, crashed, or gave up) is
  * dismissed, shown or waiting.
  *
  * Keyboard: focus starts on Deny; Tab and Shift+Tab move between the
- * buttons, Enter or Space presses the focused one, Escape is Not now.
+ * buttons, Enter or Space presses the focused one, Escape denies.
  */
 
 import { h, api, attempt, appIcon } from './util.js';
@@ -85,7 +85,7 @@ export class PermissionPrompts {
     }
   }
 
-  /** The user's answer for the shown request: true, false, or null (Not now). */
+  /** The user's answer for the shown request: true or false. */
   answer(value) {
     const req = this.shown;
     if (!req) return;
@@ -134,7 +134,7 @@ export class PermissionPrompts {
     const name = appLabel(app);
     const where = [app.id, app.dir].filter(Boolean).join(' · ');
     const btn = (label, kind, value) => h(`button.btn${kind ? '.' + kind : ''}`, {
-      dataset: { answer: value === true ? 'allow' : value === false ? 'deny' : 'later' },
+      dataset: { answer: value ? 'allow' : 'deny' },
       onclick: () => this.answer(value),
     }, label);
     const card = h('div.perm-prompt', { role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'perm-prompt-title' },
@@ -144,10 +144,9 @@ export class PermissionPrompts {
       h('div.perm-prompt-title#perm-prompt-title', h('b', name), ` wants to ${req.summary}`),
       req.what ? h('div.perm-prompt-what', h('span.perm-prompt-label', 'It is trying to'), h('span', req.what)) : null,
       h('div.perm-prompt-meta', h('span.perm-prompt-capname', req.capability), where ? h('span', where) : null),
-      h('div.perm-prompt-note', 'Your answer is remembered for this app. You can change it in Settings > App Permissions.'),
+      h('div.perm-prompt-note', 'Allowed, it stays allowed until you change it in Settings > App Permissions. Denied, it asks again next time.'),
       h('div.perm-prompt-count'),
       h('div.perm-prompt-actions',
-        btn('Not now', 'ghost', null),
         h('span.perm-prompt-spacer'),
         btn('Deny', '', false),
         btn('Allow', 'primary', true)));
@@ -174,7 +173,7 @@ export class PermissionPrompts {
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
-      this.answer(null);
+      this.answer(false);
     } else if (e.key === 'Tab') {
       e.preventDefault();
       e.stopPropagation();

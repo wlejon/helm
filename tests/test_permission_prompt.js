@@ -3,7 +3,7 @@
 // serves the prompts of this test's BRO_APP_HOME (CMakeLists.txt), and fake
 // apps run in bro-headless under the same BRO_APP_HOME ask it: an allow from
 // the keyboard, a deny by click, two apps asking at once (queued), an app that
-// quits mid-prompt (dismissed), and Escape (Not now: nothing kept).
+// quits mid-prompt (dismissed), and Escape, which denies.
 
 (function () {
 const settle = (n = 10) => { for (let i = 0; i < n; ++i) { advanceTime(16); flush(); } };
@@ -115,7 +115,7 @@ try {
   assert(shownCap() === 'env', 'the next request is shown once the first is answered');
   waitFor(() => b.exited, 'the denied app to finish');
   assert(b.result() && b.result().got === false, `the app was denied: ${b.out.slice(-1500)}`);
-  assert(/"net"\s*:\s*"deny"/.test(store()), `the app kept the denial: ${store()}`);
+  assert(b.result().p.undecided.includes('net') && !/"net"/.test(store()), `and keeps nothing, to ask again: ${store()}`);
   // The asker goes away (a crash): its prompt is dismissed.
   const pid = prompts.queue[0].app.pid;
   assert(pid > 0, 'the request carries the asker\'s pid');
@@ -125,7 +125,7 @@ try {
   waitFor(() => c.exited, 'the killed app to be gone');
   assert(!/"env"/.test(store()), `nothing was kept for it: ${store()}`);
 
-  // -- Escape: Not now, nothing kept ----------------------------------------------------------
+  // -- Escape denies --------------------------------------------------------------------------
   const d = startAsk('mic');
   runs.push(d);
   waitFor(() => shownCap() === 'mic', 'the prompt for mic');
@@ -133,7 +133,7 @@ try {
   settle(2);
   assert(!shown(), 'Escape closes the prompt');
   waitFor(() => d.exited, 'the dismissed app to finish');
-  assert(d.result() && d.result().got === false, `Not now refuses: ${d.out.slice(-1500)}`);
+  assert(d.result() && d.result().got === false, `Escape refuses:${d.out.slice(-1500)}`);
   assert(d.result().p.undecided.includes('mic') && !/"mic"/.test(store()), `and keeps nothing: ${store()}`);
 } finally {
   for (const r of runs) if (!r.exited) attempt(() => r.child.kill());
