@@ -65,17 +65,23 @@ private:
     void emit_capabilities_changed(const PlayerCapabilities& old_caps,
                                    const PlayerCapabilities& new_caps);
 
-    void worker_loop();
+    struct WorkerState {
+        std::shared_ptr<brodbus::Bus> bus;
+        mutable std::recursive_mutex bus_mutex;
+        std::atomic<bool> running{false};
+        int wakeup_fd = -1;
+
+        ~WorkerState();
+    };
+
+    static void worker_loop(std::shared_ptr<WorkerState> state);
     void wake_worker();
 
     std::shared_ptr<brodbus::Bus> bus_;
-    mutable std::recursive_mutex bus_mutex_;
+    std::shared_ptr<WorkerState> worker_state_;
     brodbus::Slot object_slot_;
     std::string bus_name_;
     std::atomic<bool> name_acquired_{false};
-
-    std::atomic<bool> worker_running_{false};
-    int wakeup_fd_ = -1;
     std::thread worker_thread_;
 };
 

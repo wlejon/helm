@@ -131,12 +131,21 @@ std::atomic<uint32_t> g_instance_counter{0};
 
 }  // namespace
 
+LinuxPlayerService::WorkerState::~WorkerState() {
+    if (wakeup_fd >= 0) {
+        ::close(wakeup_fd);
+        wakeup_fd = -1;
+    }
+}
+
 LinuxPlayerService::LinuxPlayerService(std::shared_ptr<brodbus::Bus> bus,
                                        const PlayerServiceConfig& config,
                                        PlayerServiceCallbacks callbacks)
     : PlayerService(config, std::move(callbacks)),
       bus_(std::move(bus)),
+      worker_state_(std::make_shared<WorkerState>()),
       bus_name_(id()) {
+    worker_state_->bus = bus_;
     start();
 }
 
@@ -146,12 +155,11 @@ LinuxPlayerService::~LinuxPlayerService() {
         if (worker_thread_.get_id() != std::this_thread::get_id()) {
             worker_thread_.join();
         } else {
+            // worker_loop holds its own shared_ptr<WorkerState>, so detaching
+            // during self-destruction on the worker thread keeps bus_mutex,
+            // running flag, bus, and wakeup_fd alive until worker_loop exits.
             worker_thread_.detach();
         }
-    }
-    if (wakeup_fd_ >= 0) {
-        ::close(wakeup_fd_);
-        wakeup_fd_ = -1;
     }
 }
 
@@ -164,12 +172,11 @@ bool LinuxPlayerService::start() {
         return true;
     }
 
-    if (wakeup_fd_ < 0) {
-        wakeup_fd_ = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-    }
-
     {
-        std::lock_guard<std::recursive_mutex> lock(bus_mutex_);
+        std::lock_guard<std::recursive_mutex> lock(worker_state_->bus_mutex);
+        if (worker_state_->wakeup_fd < 0) {
+            worker_state_->wakeup_fd = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+        }
         if (!object_slot_.is_valid()) {
             sd_bus_slot* raw_slot = nullptr;
             int r = sd_bus_add_object(
@@ -181,18 +188,7 @@ bool LinuxPlayerService::start() {
             }
             object_slot_.reset(raw_slot);
         }
-    }
 
-    if (!worker_running_.load()) {
-        if (worker_thread_.joinable()) {
-            worker_thread_.join();
-        }
-        worker_running_.store(true);
-        worker_thread_ = std::thread(&LinuxPlayerService::worker_loop, this);
-    }
-
-    {
-        std::lock_guard<std::recursive_mutex> lock(bus_mutex_);
         std::string base_name = normalize_bus_name(name());
         std::string candidate = base_name;
         std::string err;
@@ -209,6 +205,7 @@ bool LinuxPlayerService::start() {
             acquired = bus_->request_name(candidate, 0, &err);
         }
         if (!acquired) {
+            object_slot_.reset();
             running_ = false;
             return false;
         }
@@ -220,12 +217,29 @@ bool LinuxPlayerService::start() {
         bus_->flush();
     }
 
+    // Start the worker thread only after bus_mutex is released and the bus name
+    // is acquired, avoiding any join-while-holding-bus_mutex deadlock. If start()
+    // is called from within worker_thread_ (e.g. after stop() inside a callback),
+    // re-arm the existing loop instead of self-joining or spawning a duplicate.
+    if (!worker_state_->running.load()) {
+        if (worker_thread_.joinable() &&
+            worker_thread_.get_id() == std::this_thread::get_id()) {
+            worker_state_->running.store(true);
+        } else {
+            if (worker_thread_.joinable()) {
+                worker_thread_.join();
+            }
+            worker_state_->running.store(true);
+            worker_thread_ = std::thread(&LinuxPlayerService::worker_loop, worker_state_);
+        }
+    }
+
     return true;
 }
 
 void LinuxPlayerService::stop() {
     running_ = false;
-    if (worker_running_.exchange(false)) {
+    if (worker_state_->running.exchange(false)) {
         wake_worker();
     }
     if (worker_thread_.joinable() &&
@@ -233,7 +247,7 @@ void LinuxPlayerService::stop() {
         worker_thread_.join();
     }
 
-    std::lock_guard<std::recursive_mutex> lock(bus_mutex_);
+    std::lock_guard<std::recursive_mutex> lock(worker_state_->bus_mutex);
     object_slot_.reset();
     if (name_acquired_.exchange(false) && bus_ && bus_->is_valid()) {
         std::string err;
@@ -243,28 +257,29 @@ void LinuxPlayerService::stop() {
 }
 
 void LinuxPlayerService::wake_worker() {
-    if (wakeup_fd_ >= 0) {
+    const int fd = worker_state_->wakeup_fd;
+    if (fd >= 0) {
         uint64_t val = 1;
-        ssize_t n = ::write(wakeup_fd_, &val, sizeof(val));
+        ssize_t n = ::write(fd, &val, sizeof(val));
         (void)n;
     }
 }
 
-void LinuxPlayerService::worker_loop() {
-    while (worker_running_.load()) {
+void LinuxPlayerService::worker_loop(std::shared_ptr<WorkerState> state) {
+    while (state->running.load()) {
         {
-            std::lock_guard<std::recursive_mutex> lock(bus_mutex_);
-            if (!bus_ || !bus_->is_valid()) break;
-            while (bus_->process() > 0) {}
+            std::lock_guard<std::recursive_mutex> lock(state->bus_mutex);
+            if (!state->bus || !state->bus->is_valid()) break;
+            while (state->running.load() && state->bus->process() > 0) {}
         }
 
-        if (!worker_running_.load()) break;
+        if (!state->running.load()) break;
 
         int bus_fd = -1;
         {
-            std::lock_guard<std::recursive_mutex> lock(bus_mutex_);
-            if (bus_ && bus_->is_valid()) {
-                bus_fd = bus_->get_fd();
+            std::lock_guard<std::recursive_mutex> lock(state->bus_mutex);
+            if (state->bus && state->bus->is_valid()) {
+                bus_fd = state->bus->get_fd();
             }
         }
         if (bus_fd < 0) break;
@@ -275,8 +290,8 @@ void LinuxPlayerService::worker_loop() {
         fds[nfds].events = POLLIN;
         ++nfds;
 
-        if (wakeup_fd_ >= 0) {
-            fds[nfds].fd = wakeup_fd_;
+        if (state->wakeup_fd >= 0) {
+            fds[nfds].fd = state->wakeup_fd;
             fds[nfds].events = POLLIN;
             ++nfds;
         }
@@ -284,17 +299,18 @@ void LinuxPlayerService::worker_loop() {
         int pr = ::poll(fds, nfds, 25);
         if (pr > 0 && nfds > 1 && (fds[1].revents & POLLIN)) {
             uint64_t val = 0;
-            ssize_t n = ::read(wakeup_fd_, &val, sizeof(val));
+            ssize_t n = ::read(state->wakeup_fd, &val, sizeof(val));
             (void)n;
         }
     }
 }
 
 int LinuxPlayerService::process() {
-    std::lock_guard<std::recursive_mutex> lock(bus_mutex_);
-    if (!bus_ || !bus_->is_valid()) return -1;
+    auto state = worker_state_;
+    std::lock_guard<std::recursive_mutex> lock(state->bus_mutex);
+    if (!state->bus || !state->bus->is_valid()) return -1;
     int count = 0;
-    while (bus_->process() > 0) {
+    while (state->bus->process() > 0) {
         ++count;
     }
     return count;
@@ -454,14 +470,17 @@ void LinuxPlayerService::append_all_properties(
 }
 
 bool LinuxPlayerService::handle_method_call(brodbus::Message& msg) {
+    // Pin bus locally: a user callback (e.g. on_quit) may destroy `this`
+    // synchronously on the worker thread before the D-Bus reply is sent.
+    std::shared_ptr<brodbus::Bus> bus = bus_;
     const std::string iface = msg.get_interface();
     const std::string member = msg.get_member();
 
     if ((iface == kIfaceIntrospectable || iface.empty()) && member == "Introspect") {
         auto rep = msg.new_method_return();
         rep.append_string(kIntrospectionXml);
-        bus_->send(rep);
-        bus_->flush();
+        bus->send(rep);
+        bus->flush();
         return true;
     }
 
@@ -472,20 +491,20 @@ bool LinuxPlayerService::handle_method_call(brodbus::Message& msg) {
             if (!msg.read_string(&target_iface) || !msg.read_string(&prop)) {
                 auto err = msg.new_method_error(
                     "org.freedesktop.DBus.Error.InvalidArgs", "Invalid Get arguments");
-                bus_->send(err);
-                bus_->flush();
+                bus->send(err);
+                bus->flush();
                 return true;
             }
             auto rep = msg.new_method_return();
             if (append_property_variant(rep, target_iface, prop)) {
-                bus_->send(rep);
+                bus->send(rep);
             } else {
                 auto err = msg.new_method_error(
                     "org.freedesktop.DBus.Error.UnknownProperty",
                     "Unknown property: " + prop);
-                bus_->send(err);
+                bus->send(err);
             }
-            bus_->flush();
+            bus->flush();
             return true;
         }
 
@@ -494,8 +513,8 @@ bool LinuxPlayerService::handle_method_call(brodbus::Message& msg) {
             msg.read_string(&target_iface);
             auto rep = msg.new_method_return();
             append_all_properties(rep, target_iface);
-            bus_->send(rep);
-            bus_->flush();
+            bus->send(rep);
+            bus->flush();
             return true;
         }
 
@@ -506,8 +525,8 @@ bool LinuxPlayerService::handle_method_call(brodbus::Message& msg) {
                 !msg.read_variant(&val)) {
                 auto err = msg.new_method_error(
                     "org.freedesktop.DBus.Error.InvalidArgs", "Invalid Set arguments");
-                bus_->send(err);
-                bus_->flush();
+                bus->send(err);
+                bus->flush();
                 return true;
             }
 
@@ -516,8 +535,8 @@ bool LinuxPlayerService::handle_method_call(brodbus::Message& msg) {
                 set_loop_status(ls);
                 notify_set_loop_status(ls);
                 auto rep = msg.new_method_return();
-                bus_->send(rep);
-                bus_->flush();
+                bus->send(rep);
+                bus->flush();
                 return true;
             }
             if ((target_iface == kIfacePlayer || target_iface.empty()) && prop == "Rate") {
@@ -525,8 +544,8 @@ bool LinuxPlayerService::handle_method_call(brodbus::Message& msg) {
                 set_rate(r);
                 notify_set_rate(r);
                 auto rep = msg.new_method_return();
-                bus_->send(rep);
-                bus_->flush();
+                bus->send(rep);
+                bus->flush();
                 return true;
             }
             if ((target_iface == kIfacePlayer || target_iface.empty()) && prop == "Shuffle") {
@@ -534,8 +553,8 @@ bool LinuxPlayerService::handle_method_call(brodbus::Message& msg) {
                 set_shuffle(shuf);
                 notify_set_shuffle(shuf);
                 auto rep = msg.new_method_return();
-                bus_->send(rep);
-                bus_->flush();
+                bus->send(rep);
+                bus->flush();
                 return true;
             }
             if ((target_iface == kIfacePlayer || target_iface.empty()) && prop == "Volume") {
@@ -543,8 +562,8 @@ bool LinuxPlayerService::handle_method_call(brodbus::Message& msg) {
                 set_volume(vol);
                 notify_set_volume(vol);
                 auto rep = msg.new_method_return();
-                bus_->send(rep);
-                bus_->flush();
+                bus->send(rep);
+                bus->flush();
                 return true;
             }
             if ((target_iface == kIfaceRoot || target_iface.empty()) && prop == "Fullscreen") {
@@ -552,16 +571,16 @@ bool LinuxPlayerService::handle_method_call(brodbus::Message& msg) {
                 set_fullscreen(fs);
                 notify_set_fullscreen(fs);
                 auto rep = msg.new_method_return();
-                bus_->send(rep);
-                bus_->flush();
+                bus->send(rep);
+                bus->flush();
                 return true;
             }
 
             auto err = msg.new_method_error(
                 "org.freedesktop.DBus.Error.PropertyReadOnly",
                 "Property is read-only or unknown: " + prop);
-            bus_->send(err);
-            bus_->flush();
+            bus->send(err);
+            bus->flush();
             return true;
         }
     }
@@ -570,15 +589,15 @@ bool LinuxPlayerService::handle_method_call(brodbus::Message& msg) {
         if (member == "Raise") {
             notify_raise();
             auto rep = msg.new_method_return();
-            bus_->send(rep);
-            bus_->flush();
+            bus->send(rep);
+            bus->flush();
             return true;
         }
         if (member == "Quit") {
             notify_quit();
             auto rep = msg.new_method_return();
-            bus_->send(rep);
-            bus_->flush();
+            bus->send(rep);
+            bus->flush();
             return true;
         }
     }
@@ -587,43 +606,43 @@ bool LinuxPlayerService::handle_method_call(brodbus::Message& msg) {
         if (member == "Play") {
             notify_play();
             auto rep = msg.new_method_return();
-            bus_->send(rep);
-            bus_->flush();
+            bus->send(rep);
+            bus->flush();
             return true;
         }
         if (member == "Pause") {
             notify_pause();
             auto rep = msg.new_method_return();
-            bus_->send(rep);
-            bus_->flush();
+            bus->send(rep);
+            bus->flush();
             return true;
         }
         if (member == "PlayPause") {
             notify_play_pause();
             auto rep = msg.new_method_return();
-            bus_->send(rep);
-            bus_->flush();
+            bus->send(rep);
+            bus->flush();
             return true;
         }
         if (member == "Stop") {
             notify_stop();
             auto rep = msg.new_method_return();
-            bus_->send(rep);
-            bus_->flush();
+            bus->send(rep);
+            bus->flush();
             return true;
         }
         if (member == "Next") {
             notify_next();
             auto rep = msg.new_method_return();
-            bus_->send(rep);
-            bus_->flush();
+            bus->send(rep);
+            bus->flush();
             return true;
         }
         if (member == "Previous") {
             notify_previous();
             auto rep = msg.new_method_return();
-            bus_->send(rep);
-            bus_->flush();
+            bus->send(rep);
+            bus->flush();
             return true;
         }
         if (member == "Seek") {
@@ -631,8 +650,8 @@ bool LinuxPlayerService::handle_method_call(brodbus::Message& msg) {
             msg.read_int64(&offset_usec);
             notify_seek(offset_usec);
             auto rep = msg.new_method_return();
-            bus_->send(rep);
-            bus_->flush();
+            bus->send(rep);
+            bus->flush();
             return true;
         }
         if (member == "SetPosition") {
@@ -648,8 +667,8 @@ bool LinuxPlayerService::handle_method_call(brodbus::Message& msg) {
             msg.read_int64(&pos_usec);
             notify_set_position(normalize_incoming_track_id(track_id), pos_usec);
             auto rep = msg.new_method_return();
-            bus_->send(rep);
-            bus_->flush();
+            bus->send(rep);
+            bus->flush();
             return true;
         }
         if (member == "OpenUri") {
@@ -657,8 +676,8 @@ bool LinuxPlayerService::handle_method_call(brodbus::Message& msg) {
             msg.read_string(&uri);
             notify_open_uri(uri);
             auto rep = msg.new_method_return();
-            bus_->send(rep);
-            bus_->flush();
+            bus->send(rep);
+            bus->flush();
             return true;
         }
     }
@@ -668,7 +687,7 @@ bool LinuxPlayerService::handle_method_call(brodbus::Message& msg) {
 
 void LinuxPlayerService::emit_property_changed(
     const std::string& iface, const std::string& prop, const brodbus::PropertyValue& val) {
-    std::lock_guard<std::recursive_mutex> lock(bus_mutex_);
+    std::lock_guard<std::recursive_mutex> lock(worker_state_->bus_mutex);
     if (!bus_ || !bus_->is_valid() || !name_acquired_.load()) return;
 
     bus_->emit_signal(
@@ -685,7 +704,7 @@ void LinuxPlayerService::emit_property_changed(
 }
 
 void LinuxPlayerService::emit_metadata_changed(const MediaMetadata& meta) {
-    std::lock_guard<std::recursive_mutex> lock(bus_mutex_);
+    std::lock_guard<std::recursive_mutex> lock(worker_state_->bus_mutex);
     if (!bus_ || !bus_->is_valid() || !name_acquired_.load()) return;
 
     bus_->emit_signal(
@@ -707,7 +726,7 @@ void LinuxPlayerService::emit_metadata_changed(const MediaMetadata& meta) {
 
 void LinuxPlayerService::emit_capabilities_changed(
     const PlayerCapabilities& old_caps, const PlayerCapabilities& new_caps) {
-    std::lock_guard<std::recursive_mutex> lock(bus_mutex_);
+    std::lock_guard<std::recursive_mutex> lock(worker_state_->bus_mutex);
     if (!bus_ || !bus_->is_valid() || !name_acquired_.load()) return;
 
     const bool player_caps_changed =
@@ -843,7 +862,7 @@ void LinuxPlayerService::set_supported_mime_types(std::vector<std::string> mime_
 
 void LinuxPlayerService::emit_seeked(int64_t position_usec) {
     PlayerService::emit_seeked(position_usec);
-    std::lock_guard<std::recursive_mutex> lock(bus_mutex_);
+    std::lock_guard<std::recursive_mutex> lock(worker_state_->bus_mutex);
     if (!bus_ || !bus_->is_valid() || !name_acquired_.load()) return;
 
     bus_->emit_signal(
