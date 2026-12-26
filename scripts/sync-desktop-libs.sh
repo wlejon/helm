@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Check or sync helm/libs/<lib>/{src,include} against sibling ../<lib> repos.
+# Check or sync helm/libs/<lib>/{include,src,tests} against sibling ../<lib> repos.
 #
 #   scripts/sync-desktop-libs.sh --check [--skip-if-missing] [<lib>...]
 #   scripts/sync-desktop-libs.sh --to-helm [<lib>...]
 #   scripts/sync-desktop-libs.sh --from-helm [<lib>...]
 #
 # Modes:
-#   --check            Verify src/ and include/ are byte-identical (default).
-#   --to-helm          Copy src/ and include/ from ../<lib> into helm/libs/<lib>.
-#   --from-helm        Copy src/ and include/ from helm/libs/<lib> into ../<lib>.
+#   --check            Verify include/, src/, and tests/ are byte-identical (default).
+#   --to-helm          Copy include/, src/, and tests/ from ../<lib> into helm/libs/<lib>.
+#   --from-helm        Copy include/, src/, and tests/ from helm/libs/<lib> into ../<lib>.
 #   --skip-if-missing  In --check mode, exit 77 (CTest skip) if no sibling repos
 #                      exist beside helm (e.g., standalone CI checkouts).
 #
@@ -63,7 +63,7 @@ for lib in "${libs[@]}"; do
     fi
     checked=$((checked + 1))
 
-    for sub in include src; do
+    for sub in include src tests; do
         [[ -d "$emb/$sub" || -d "$sib/$sub" ]] || continue
         if [[ "$mode" == "check" ]]; then
             if ! out="$(diff -rq --exclude='.DS_Store' "$sib/$sub" "$emb/$sub" 2>&1)"; then
@@ -78,6 +78,10 @@ for lib in "${libs[@]}"; do
                     echo "synced ../$lib/$sub -> helm/libs/$lib/$sub"
                     synced=$((synced + 1))
                 fi
+            elif [[ -d "$emb/$sub" ]]; then
+                rm -rf "$emb/$sub"
+                echo "removed helm/libs/$lib/$sub (absent in ../$lib)"
+                synced=$((synced + 1))
             fi
         elif [[ "$mode" == "from-helm" ]]; then
             if [[ -d "$emb/$sub" ]]; then
@@ -86,6 +90,10 @@ for lib in "${libs[@]}"; do
                     echo "synced helm/libs/$lib/$sub -> ../$lib/$sub"
                     synced=$((synced + 1))
                 fi
+            elif [[ -d "$sib/$sub" ]]; then
+                rm -rf "$sib/$sub"
+                echo "removed ../$lib/$sub (absent in helm/libs/$lib)"
+                synced=$((synced + 1))
             fi
         fi
     done
@@ -106,7 +114,7 @@ if [[ "$mode" == "check" ]]; then
         echo "Run scripts/sync-desktop-libs.sh --to-helm or --from-helm to reconcile." >&2
         exit 1
     fi
-    echo "OK: all $checked embedded desktop libs match standalone siblings (src/ and include/)."
+    echo "OK: all $checked embedded desktop libs match standalone siblings (include/, src/, and tests/)."
 else
     echo "$synced subtree(s) synced across $checked sibling lib(s)."
 fi

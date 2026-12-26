@@ -53,7 +53,7 @@ std::string jsStr(const fs::path& p) {
 
 // The path as the gate is handed it.
 std::string gatePath(const fs::path& p) {
-    return bro::vfs::path_to_utf8(fs::absolute(p).lexically_normal());
+    return ev::resolveAccessPath(bro::vfs::path_to_utf8(p)).path;
 }
 
 std::string evalString(const std::string& src) {

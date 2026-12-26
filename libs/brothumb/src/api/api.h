@@ -45,15 +45,15 @@ brothumb::ThumbnailService* existingService();
 // JS thread that made the call, synchronously, before any work is queued. With no
 // gate installed every path is allowed and nothing below changes.
 //
-// Read of the source file: get, getSync (a cacheOnly request too, since a cached
-// thumbnail is the file's content), hasFailed and recordFailure (they read its
-// modification time). The thumbnail cache is brothumb's own, not the program's:
-// writing it (invalidate, clearFailure, clearCache) and naming a thumbnail's path
-// (getThumbnailPath) read no source and ask nothing. A result of get / getSync
-// names its preview's `path` in that cache, and with it tells the gate the
-// program may read that file (AccessKind::ReadDerived), as it may read the
-// source: an `<img src>` of it loads without the program reaching into the
-// cache otherwise.
+// Read of the source file and cache mutations: get, getSync (a cacheOnly
+// request too, since a cached thumbnail is the file's content), hasFailed,
+// recordFailure, invalidate, clearFailure, and clearCache all consult the gate
+// (resolving symlinks via bronze::embed::resolveAccessPath). Naming a
+// thumbnail's path (getThumbnailPath) reads no source and asks nothing. A
+// result of get / getSync names its preview's `path` in that cache, and with it
+// tells the gate the program may read that file (AccessKind::ReadDerived), as
+// it may read the source: an `<img src>` of it loads without the program
+// reaching into the cache otherwise.
 //
 // A refusal is bronze::embed::newAccessError: an Error whose `message` is the
 // gate's sentence (named PermissionRevoked for a grant taken back), `code` is

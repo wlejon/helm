@@ -1,9 +1,9 @@
 // bro.thumb under the host's access gate (embed/embed_access.h; api.h,
-// "Access"): the natives that read a
-// source file ask the gate first, a refusal is an Error carrying the gate's
-// sentence, code EACCES and the path, the cache's own writes ask nothing, and
-// with the gate removed everything behaves as before. Run from
-// test_thumb_api.cpp's main against its realm and service.
+// "Access"): the natives that read a source file or mutate its cache entry ask
+// the gate first, a refusal is an Error carrying the gate's sentence, code
+// EACCES and the path, getThumbnailPath asks nothing, and with the gate removed
+// everything behaves as before. Run from test_thumb_api.cpp's main against its
+// realm and service.
 
 #include "../src/api/api.h"
 #include "check.h"
@@ -40,7 +40,7 @@ std::string u8(const fs::path& p) {
     return std::string(s.begin(), s.end());
 }
 
-std::string gatePath(const fs::path& p) { return u8(fs::absolute(p).lexically_normal()); }
+std::string gatePath(const fs::path& p) { return ev::resolveAccessPath(u8(p)).path; }
 
 std::string q(const fs::path& p) {
     std::string out = "'";
