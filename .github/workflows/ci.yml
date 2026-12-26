@@ -5,11 +5,13 @@ name: CI
 
 on:
   pull_request:
+  schedule:
+    - cron: "15 5 * * *"  # 05:15 UTC daily
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 env:
   VCPKG_COMMIT: 0b88aacde46a853151730fbe7d0b7ee45f4b6864
