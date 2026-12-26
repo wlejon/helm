@@ -8,6 +8,7 @@
 #include "embed/embed_access.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -106,6 +107,10 @@ using IniSections = std::map<std::string, std::map<std::string, std::string>>;
 
 IniSections parseIni(std::string_view content) {
     IniSections sections;
+    if (content.size() >= 3 && static_cast<unsigned char>(content[0]) == 0xEF &&
+        static_cast<unsigned char>(content[1]) == 0xBB && static_cast<unsigned char>(content[2]) == 0xBF) {
+        content.remove_prefix(3);
+    }
     std::string current;
     size_t pos = 0;
     while (pos < content.size()) {
@@ -256,14 +261,25 @@ public:
         closed_ = false;
     }
 
-    std::pair<std::string, std::vector<std::string>> loadInitial() {
+    std::pair<std::string, std::vector<std::string>> loadInitial(uint64_t compId) {
         std::lock_guard lk(mu_);
-        lastStamp_ = statFile(userPath_);
-        std::string userText = readFileString(userPath_);
-        std::vector<std::string> sysTexts;
-        sysTexts.reserve(systemPaths_.size());
-        for (const auto& sp : systemPaths_) sysTexts.push_back(readFileString(sp));
-        return {std::move(userText), std::move(sysTexts)};
+        const FileStamp cur = statFile(userPath_);
+        if (!initialized_ || !(cur == lastStamp_)) {
+            lastStamp_ = cur;
+            cachedUserText_ = readFileString(userPath_);
+            cachedSysTexts_.clear();
+            cachedSysTexts_.reserve(systemPaths_.size());
+            for (const auto& sp : systemPaths_) cachedSysTexts_.push_back(readFileString(sp));
+            if (initialized_) ++externalEpoch_;
+            initialized_ = true;
+        }
+        seenEpoch_[compId] = externalEpoch_;
+        return {cachedUserText_, cachedSysTexts_};
+    }
+
+    void forgetCompartment(uint64_t compId) {
+        std::lock_guard lk(mu_);
+        seenEpoch_.erase(compId);
     }
 
     bool queuePatch(std::string section, std::string key, std::optional<std::string> raw) {
@@ -327,7 +343,7 @@ public:
         std::vector<std::pair<KeyRef, std::optional<std::string>>> pending;
     };
 
-    ExternalSnapshot pollExternal() {
+    ExternalSnapshot pollExternal(uint64_t compId) {
         ExternalSnapshot out;
         for (;;) {
             uint64_t epoch = 0;
@@ -338,19 +354,26 @@ public:
                 known = lastStamp_;
             }
             FileStamp cur = statFile(userPath_);
-            if (cur == known) return out;
+            if (!(cur == known)) {
+                std::string userText = readFileString(userPath_);
+                std::vector<std::string> sysTexts;
+                sysTexts.reserve(systemPaths_.size());
+                for (const auto& sp : systemPaths_) sysTexts.push_back(readFileString(sp));
 
-            std::string userText = readFileString(userPath_);
-            std::vector<std::string> sysTexts;
-            sysTexts.reserve(systemPaths_.size());
-            for (const auto& sp : systemPaths_) sysTexts.push_back(readFileString(sp));
-
+                std::lock_guard lk(mu_);
+                if (writeEpoch_ != epoch) continue;
+                lastStamp_ = cur;
+                cachedUserText_ = std::move(userText);
+                cachedSysTexts_ = std::move(sysTexts);
+                ++externalEpoch_;
+            }
             std::lock_guard lk(mu_);
-            if (writeEpoch_ != epoch) continue;
-            lastStamp_ = cur;
+            const uint64_t seen = seenEpoch_.count(compId) ? seenEpoch_[compId] : 0;
+            if (seen == externalEpoch_) return out;
+            seenEpoch_[compId] = externalEpoch_;
             out.changed = true;
-            out.userText = std::move(userText);
-            out.systemTexts = std::move(sysTexts);
+            out.userText = cachedUserText_;
+            out.systemTexts = cachedSysTexts_;
             out.pending.reserve(pending_.size());
             for (const auto& [ref, p] : pending_) out.pending.emplace_back(ref, p.raw);
             return out;
@@ -420,7 +443,12 @@ private:
     uint64_t attemptedSeq_ = 0;
     uint64_t flushTarget_ = 0;
     uint64_t writeEpoch_ = 0;
+    uint64_t externalEpoch_ = 1;
+    std::string cachedUserText_;
+    std::vector<std::string> cachedSysTexts_;
+    std::unordered_map<uint64_t, uint64_t> seenEpoch_;
     FileStamp lastStamp_;
+    bool initialized_ = false;
     bool stop_ = false;
     bool closed_ = false;
     bool lastWriteOk_ = true;
@@ -444,16 +472,52 @@ Value buildSysArray(const std::vector<std::string>& sysTexts) {
     return hostArrayOf(sysTexts.size(), [&sysTexts](size_t i) -> Value { return ev::fromUtf8(sysTexts[i]); });
 }
 
+bool callerMayReadAllConf() {
+    return ev::checkAccessWithoutAsking(ev::AccessKind::DesktopRead, "read desktop settings").empty();
+}
+
+bool callerOwnsSection(const std::string& section) {
+    if (section.empty()) return false;
+    return ev::checkAccessWithoutAsking(
+               ev::AccessKind::DesktopWrite, "set " + section + ".x in the desktop settings")
+        .empty();
+}
+
+// Check write authorization on `section` strictly, without letting `section + "." + key`
+// blend across a dot boundary to spoof another app's ownsConfChange prefix.
+std::string checkSectionWriteAccess(const std::string& section, const std::string& key, const char* verb) {
+    if (callerOwnsSection(section)) return {};
+    return ev::checkAccess(ev::AccessKind::DesktopWrite,
+                           std::string(verb) + " [" + section + "] " + key + " in the desktop settings");
+}
+
+// Parse and re-serialize through the same INI parser used on disk so there is
+// zero parser differential with conf.js.
+std::string filterIniForCaller(const std::string& text) {
+    if (text.empty()) return {};
+    IniSections secs = parseIni(text);
+    for (auto it = secs.begin(); it != secs.end();) {
+        if (!callerOwnsSection(it->first)) it = secs.erase(it);
+        else ++it;
+    }
+    return serializeIni(secs);
+}
+
 Value hookCheckWriteError(Value, std::span<const Value> a) {
-    if (a.empty() || !ev::isString(a[0])) return ev::null();
-    const std::string subject = ev::toUtf8(a[0]);
-    const std::string refused = ev::checkAccess(ev::AccessKind::DesktopWrite, subject);
+    if (a.size() < 2 || !ev::isString(a[0]) || !ev::isString(a[1])) return ev::null();
+    const std::string section = ev::toUtf8(a[0]);
+    const std::string key = ev::toUtf8(a[1]);
+    const std::string refused = checkSectionWriteAccess(section, key, "modify");
     if (refused.empty()) return ev::null();
     return ev::newAccessError(refused, "EACCES");
 }
 
 Value hookLoadInitial(Value, std::span<const Value>) {
-    auto [userText, sysTexts] = confIo().loadInitial();
+    auto [userText, sysTexts] = confIo().loadInitial(currentCompartmentId());
+    if (!callerMayReadAllConf()) {
+        userText = filterIniForCaller(userText);
+        for (std::string& s : sysTexts) s = filterIniForCaller(s);
+    }
     ObjectBuilder b;
     b.set("userText", ev::fromUtf8(userText));
     ev::Persistent sysArr(buildSysArray(sysTexts));
@@ -463,16 +527,22 @@ Value hookLoadInitial(Value, std::span<const Value>) {
 
 bool isSafeIniSection(std::string_view s) {
     if (s.empty()) return false;
+    if (std::isspace(static_cast<unsigned char>(s.front())) || std::isspace(static_cast<unsigned char>(s.back())))
+        return false;
+    if (s.front() == '#' || s.front() == ';') return false;
     for (unsigned char c : s) {
-        if (c == '\r' || c == '\n' || c == '\0' || c == '[' || c == ']') return false;
+        if (c < 0x20 || c == '[' || c == ']') return false;
     }
     return true;
 }
 
 bool isSafeIniKey(std::string_view k) {
     if (k.empty()) return false;
+    if (std::isspace(static_cast<unsigned char>(k.front())) || std::isspace(static_cast<unsigned char>(k.back())))
+        return false;
+    if (k.front() == '#' || k.front() == ';') return false;
     for (unsigned char c : k) {
-        if (c == '\r' || c == '\n' || c == '\0' || c == '[' || c == ']' || c == '=' || c == ':') return false;
+        if (c < 0x20 || c == '[' || c == ']' || c == '=' || c == ':') return false;
     }
     return true;
 }
@@ -491,8 +561,7 @@ Value hookQueuePatch(Value, std::span<const Value> a) {
     std::optional<std::string> raw;
     if (ev::isString(a[2])) raw = ev::toUtf8(a[2]);
 
-    const std::string refused =
-        ev::checkAccess(ev::AccessKind::DesktopWrite, "set " + section + "." + key + " in the desktop settings");
+    const std::string refused = checkSectionWriteAccess(section, key, "modify");
     if (!refused.empty()) return ev::throwAccessError(refused, "EACCES");
 
     if (!isSafeIniSection(section) || !isSafeIniKey(key) || (raw && !isSafeIniValue(*raw))) {
@@ -502,15 +571,23 @@ Value hookQueuePatch(Value, std::span<const Value> a) {
 }
 
 Value hookFlush(Value, std::span<const Value>) {
-    const std::string refused =
-        ev::checkAccess(ev::AccessKind::DesktopWrite, "flush desktop settings");
-    if (!refused.empty()) return ev::throwAccessError(refused, "EACCES");
+    // Only flushes patches already authorized by hookQueuePatch; do not demand
+    // `files` when an unprivileged app flushes its own section.
+    if (const Compartment* c = bro::bronze_host::currentCompartment(); c && c->dying) {
+        return ev::throwAccessError("the app was stopped", "EACCES");
+    }
     return ev::fromBool(confIo().flush());
 }
 
 Value hookPollExternal(Value, std::span<const Value>) {
-    auto snap = confIo().pollExternal();
+    auto snap = confIo().pollExternal(currentCompartmentId());
     if (!snap.changed) return ev::null();
+    const bool full = callerMayReadAllConf();
+    if (!full) {
+        snap.userText = filterIniForCaller(snap.userText);
+        for (std::string& s : snap.systemTexts) s = filterIniForCaller(s);
+        std::erase_if(snap.pending, [](const auto& entry) { return !callerOwnsSection(entry.first.first); });
+    }
     ObjectBuilder b;
     b.set("userText", ev::fromUtf8(snap.userText));
     {
@@ -570,7 +647,7 @@ void fireConfTicks() {
 void installConfHooks(engine::Engine& engine) {
     confIo().reopenForLoop();
     ObjectBuilder b;
-    b.def("checkWriteError", 1, hookCheckWriteError);
+    b.def("checkWriteError", 2, hookCheckWriteError);
     b.def("loadInitial", 0, hookLoadInitial);
     b.def("queuePatch", 3, hookQueuePatch);
     b.def("flush", 0, hookFlush);
@@ -594,6 +671,7 @@ void tickConfAsync() {
 
 void dropConfState(uint64_t compartmentId) {
     tickCallbacks().erase(compartmentId);
+    confIo().forgetCompartment(compartmentId);
 }
 
 void shutdownConfForReload() {

@@ -614,7 +614,8 @@
             return Promise.reject(new Error('bro.conf.set requires (key, value) or (path, key, value)'));
         }
         const { path, key, val } = parsed;
-        const accessErr = hooks.checkWriteError('set ' + displayKey(path, key) + ' in the desktop settings');
+        const section = normalizeSection(path);
+        const accessErr = hooks.checkWriteError(section, key);
         if (accessErr) return Promise.reject(accessErr);
 
         const schema = findSchema(path);
@@ -630,7 +631,6 @@
             return Promise.reject(e);
         }
 
-        const section = normalizeSection(path);
         const raw = serializeValue(coerced, ks ? ks.type : undefined);
         let uSec = userMap.get(section);
         if (!uSec) { uSec = new Map(); userMap.set(section, uSec); }
@@ -649,10 +649,10 @@
 
     ns.reset = function reset(...args) {
         const pk = parsePathKey(args);
-        const accessErr = hooks.checkWriteError('reset ' + displayKey(pk.path, pk.key) + ' in the desktop settings');
+        const section = normalizeSection(pk.path);
+        const accessErr = hooks.checkWriteError(section, pk.key);
         if (accessErr) throw accessErr;
 
-        const section = normalizeSection(pk.path);
         const uSec = userMap.get(section);
         if (uSec && uSec.has(pk.key)) {
             uSec.delete(pk.key);
